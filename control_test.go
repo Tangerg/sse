@@ -172,56 +172,31 @@ func TestReaderLastEventIDGetter(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestReaderMaxEventBytes(t *testing.T) {
-	t.Run("exceeding limit yields ErrEventTooLarge", func(t *testing.T) {
-		r := NewReader(strings.NewReader("data: aaaa\ndata: bbbb\n\n"))
-		r.MaxEventBytes = 8 // one "aaaa\n" is 5 bytes; the second line trips it
-		var gotErr error
-		for _, err := range r.Messages() {
-			if err != nil {
-				gotErr = err
-				break
-			}
+	for _, tc := range []struct{ input, data string }{
+		{"data: hello\n\n", "hello"},
+		{"data: a\ndata: b\n\n", "a\nb"},
+		{"data\ndata\n\n", "\n"},
+		{"data: \xff\n\n", "�"},
+	} {
+		r := NewReader(strings.NewReader(tc.input))
+		r.MaxEventBytes = len(tc.data)
+		msgs, err := collectAllFrom(r)
+		if err != nil || len(msgs) != 1 || string(msgs[0].Data) != tc.data {
+			t.Errorf("at %d-byte limit: got %v, %v for %q", r.MaxEventBytes, msgs, err, tc.input)
 		}
-		if !errors.Is(gotErr, ErrEventTooLarge) {
-			t.Errorf("error = %v, want ErrEventTooLarge", gotErr)
-		}
-	})
+	}
 
-	// After ErrEventTooLarge the Reader is terminal: a second Messages call must
-	// keep reporting the error and must not dispatch the oversized event.
-	t.Run("error is terminal, oversized event never dispatches", func(t *testing.T) {
-		r := NewReader(strings.NewReader("data: aaaa\ndata: bbbb\n\n"))
-		r.MaxEventBytes = 8
-
-		var first error
-		var firstMsgs int
-		for msg, err := range r.Messages() {
-			if err != nil {
-				first = err
-				break
+	t.Run("over limit remains terminal", func(t *testing.T) {
+		r := NewReader(strings.NewReader("id: last\n\nid: pending\ndata: aaaa\ndata: bbbb\n\n"))
+		r.MaxEventBytes = len("aaaa\nbbbb") - 1
+		for range 2 {
+			msgs, err := collectAllFrom(r)
+			if len(msgs) != 0 || !errors.Is(err, ErrEventTooLarge) {
+				t.Fatalf("got %v, %v; want only ErrEventTooLarge", msgs, err)
 			}
-			_ = msg
-			firstMsgs++
-		}
-		if !errors.Is(first, ErrEventTooLarge) || firstMsgs != 0 {
-			t.Fatalf("first call: msgs=%d err=%v, want 0 msgs and ErrEventTooLarge", firstMsgs, first)
-		}
-
-		var second error
-		var secondMsgs int
-		for msg, err := range r.Messages() {
-			if err != nil {
-				second = err
-				break
+			if id := r.LastEventID(); id != "last" {
+				t.Fatalf("LastEventID = %q after failed event", id)
 			}
-			_ = msg
-			secondMsgs++
-		}
-		if !errors.Is(second, ErrEventTooLarge) {
-			t.Errorf("second call: err = %v, want ErrEventTooLarge (terminal)", second)
-		}
-		if secondMsgs != 0 {
-			t.Errorf("second call: dispatched %d messages, want 0 (oversized event must not resume)", secondMsgs)
 		}
 	})
 

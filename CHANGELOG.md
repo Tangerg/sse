@@ -13,6 +13,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Readers preserve transport errors returned with the first bytes and discard
   a field truncated by a transport failure. Completed fields still take effect.
 - Changes to `Reader.MaxLineBytes` between events apply to the next line.
+- `Reader.MaxEventBytes` now accepts decoded payloads exactly at the limit,
+  including payloads with multiple data fields.
 
 ## [0.0.6] - 2026-08-01
 

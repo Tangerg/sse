@@ -2,17 +2,14 @@ package sse
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io"
 	"iter"
 	"math"
 	"time"
-	"unicode/utf8"
 )
 
-// maxRetryMS is the largest retry value, in milliseconds, that can be converted
-// to a time.Duration without overflowing int64 nanoseconds. Larger values are
-// clamped to the maximum duration rather than wrapping to a negative one.
 const maxRetryMS = uint64(math.MaxInt64 / int64(time.Millisecond))
 
 // ErrEventTooLarge is yielded by [Reader.Messages] when a single event's
@@ -35,27 +32,15 @@ type Reader struct {
 	// payload).
 	MaxLineBytes int
 
-	// MaxEventBytes caps the total data buffered for a single event across all
-	// its data lines. A value of zero or less means no limit. When the limit is
-	// exceeded Messages yields ErrEventTooLarge. Set it when consuming untrusted
-	// streams, where many small data lines could otherwise grow without bound.
+	// MaxEventBytes caps the byte length of Message.Data after UTF-8 decoding
+	// and joining data lines with LF. A value of zero or less means unlimited.
 	MaxEventBytes int
 
-	lines lineReader
-	err   error // terminal result, including io.EOF
-
-	// Dispatch state (§9.2.6). idBuffer is the last-event-ID buffer, updated as
-	// soon as an id field is parsed. lastEventID is the "last event ID string",
-	// copied from idBuffer at each dispatch (step 1) and used for reconnection;
-	// it therefore ignores an id in a trailing event that never dispatched.
-	// retry is stream-level and persists across events; dataBuf and eventType
-	// are cleared on each dispatch.
-	idBuffer    string
+	lines       lineReader
+	err         error // terminal result, including io.EOF
 	lastEventID string
-	dataBuf     bytes.Buffer
-	eventType   string
-	retry       time.Duration
-	retrySet    bool
+	retry       *time.Duration
+	data        bytes.Buffer
 }
 
 // NewReader returns a Reader that parses the SSE stream from r. It panics if r
@@ -74,7 +59,10 @@ func NewReader(r io.Reader) *Reader {
 // to obtain the final reconnection hint. Retry is stream-level state and
 // persists across events (§9.2.6).
 func (r *Reader) Retry() (time.Duration, bool) {
-	return r.retry, r.retrySet
+	if r.retry == nil {
+		return 0, false
+	}
+	return *r.retry, true
 }
 
 // LastEventID reports the last event ID string (§9.2.6): the id in effect at the
@@ -84,30 +72,34 @@ func (r *Reader) LastEventID() string {
 	return r.lastEventID
 }
 
-// read returns the next event in the stream. It is the single parsing primitive
-// used by Messages, keeping iteration, terminal errors, and stream position in
-// one state machine.
-//
-// It skips comments and control-only frames, returns io.EOF after a clean end
-// of stream, and discards any event left incomplete at EOF per §9.2.6. EOF and
-// errors are terminal: subsequent calls return the same result.
 func (r *Reader) read() (Message, error) {
+	msg := Message{ID: r.lastEventID}
 	for r.err == nil {
 		line, err := r.lines.readLine(r.MaxLineBytes)
 		r.err = err
 		if line == nil {
 			break
 		}
-		if len(line) == 0 {
-			if msg, ok := r.dispatch(); ok {
-				return msg, nil
+		if len(line) > 0 {
+			if err := r.applyField(&msg, line); err != nil {
+				r.err = err
 			}
 			continue
 		}
-		if err := r.parseLine(decodeUTF8(line)); err != nil {
-			r.err = err
+
+		// A blank line commits the ID even for a control-only block.
+		r.lastEventID = msg.ID
+		if data := r.data.Bytes(); len(data) > 0 {
+			// The final LF marks a present data field, including an empty one.
+			// Each caller owns its payload while the stream reuses the assembly buffer.
+			msg.Data = bytes.Clone(data[:len(data)-1])
+			r.data.Reset()
+			msg.Event = cmp.Or(msg.Event, defaultEvent)
+			return msg, nil
 		}
+		msg.Event = ""
 	}
+	r.data = bytes.Buffer{}
 	return Message{}, r.err
 }
 
@@ -131,235 +123,57 @@ func (r *Reader) Messages() iter.Seq2[Message, error] {
 			if err == io.EOF {
 				return
 			}
-			if err != nil {
-				yield(Message{}, err)
-				return
-			}
-			if !yield(msg, nil) {
+			if !yield(msg, err) || err != nil {
 				return
 			}
 		}
 	}
 }
 
-// decodeUTF8 applies the Encoding Standard's UTF-8 decoder in replacement
-// mode to one complete SSE line. Valid input is returned without allocation;
-// malformed subsequences are replaced with U+FFFD.
-//
-// Decoding line by line is equivalent to decoding the stream first because CR
-// and LF are ASCII bytes: neither can occur in a valid multi-byte sequence, and
-// the decoder reprocesses either byte as a line ending after an error.
-//
-// This is hand-rolled, not utf8.DecodeRune-in-a-loop nor bytes.ToValidUTF8,
-// because only this matches the standard's "maximal subpart" replacement, which
-// the Web Platform Tests pin by exact U+FFFD count. The stdlib options each
-// diverge on a different input: for "E0 A0 20" a DecodeRune loop emits two
-// U+FFFD (want one), and for "E0 80 80" bytes.ToValidUTF8 emits one (want
-// three). Do not replace this with either.
-func decodeUTF8(p []byte) []byte {
-	if utf8.Valid(p) {
-		return p
-	}
-
-	out := make([]byte, 0, len(p))
-	var seq [utf8.UTFMax]byte
-	var seqLen, bytesSeen, bytesNeeded int
-	lower, upper := byte(0x80), byte(0xbf)
-
-	reset := func() {
-		seqLen, bytesSeen, bytesNeeded = 0, 0, 0
-		lower, upper = 0x80, 0xbf
-	}
-	replacement := func() {
-		out = append(out, "\uFFFD"...)
-		reset()
-	}
-
-	for i := 0; i < len(p); {
-		b := p[i]
-		if bytesNeeded == 0 {
-			switch {
-			case b <= 0x7f:
-				out = append(out, b)
-				i++
-			case b >= 0xc2 && b <= 0xdf:
-				seq[0], seqLen, bytesNeeded = b, 1, 1
-				i++
-			case b >= 0xe0 && b <= 0xef:
-				seq[0], seqLen, bytesNeeded = b, 1, 2
-				if b == 0xe0 {
-					lower = 0xa0
-				}
-				if b == 0xed {
-					upper = 0x9f
-				}
-				i++
-			case b >= 0xf0 && b <= 0xf4:
-				seq[0], seqLen, bytesNeeded = b, 1, 3
-				if b == 0xf0 {
-					lower = 0x90
-				}
-				if b == 0xf4 {
-					upper = 0x8f
-				}
-				i++
-			default:
-				replacement()
-				i++
-			}
-			continue
-		}
-
-		if b < lower || b > upper {
-			// Do not consume b: the decoder restores the offending byte to the
-			// input queue and processes it again from the initial state.
-			replacement()
-			continue
-		}
-		lower, upper = 0x80, 0xbf
-		seq[seqLen] = b
-		seqLen++
-		bytesSeen++
-		i++
-		if bytesSeen == bytesNeeded {
-			out = append(out, seq[:seqLen]...)
-			reset()
-		}
-	}
-
-	if bytesNeeded != 0 {
-		replacement()
-	}
-	return out
-}
-
-// parseLine applies the §9.2.6 per-line rules to one non-empty line, updating
-// the field buffers in place. It returns ErrEventTooLarge when appending data
-// would exceed MaxEventBytes.
-//
-// line may alias the input buffer until the next read. Values that
-// must outlive this call (idBuffer, eventType) are copied to string at the point
-// of storage; data flows straight into dataBuf.
-func (r *Reader) parseLine(line []byte) error {
-	// Comment line — ignored.
-	if line[0] == ':' {
-		return nil
-	}
-
-	field, value, found := bytes.Cut(line, []byte{':'})
-	if found {
-		// Strip a single leading space from the value (§9.2.6).
-		value = bytes.TrimPrefix(value, []byte{' '})
-	} else {
-		// No colon — the whole line is the field name and the value is empty.
-		field = line
-		value = nil
-	}
-
-	// switch string([]byte) is a compiler-recognised zero-allocation pattern.
+func (r *Reader) applyField(msg *Message, line []byte) error {
+	field, value, _ := bytes.Cut(line, []byte(colon))
+	value = bytes.TrimPrefix(value, []byte(space))
 	switch string(field) {
 	case fieldID:
-		// §9.2.6: ignore id values that contain U+0000 NULL.
 		if bytes.IndexByte(value, 0) < 0 {
-			r.idBuffer = string(value)
+			msg.ID = string(decodeUTF8(value))
 		}
 	case fieldEvent:
-		r.eventType = string(value)
+		msg.Event = string(decodeUTF8(value))
 	case fieldData:
-		// §9.2.6: append the value followed by U+000A LF. Check the limit before
-		// writing so oversized data never enters the buffer; the subtraction
-		// avoids the overflow that len+len could produce.
-		if max := r.MaxEventBytes; max > 0 {
-			// Account for the appended LF without computing len(value)+1, which
-			// could overflow for a theoretical maximum-sized slice.
-			if len(value) >= max || r.dataBuf.Len() > max-len(value)-1 {
-				return ErrEventTooLarge
-			}
+		value = decodeUTF8(value)
+		if limit := r.MaxEventBytes; limit > 0 && len(value) > limit-r.data.Len() {
+			return ErrEventTooLarge
 		}
-		r.dataBuf.Write(value)
-		r.dataBuf.WriteByte('\n')
+		r.data.Grow(len(value) + 1)
+		r.data.Write(value)
+		r.data.WriteByte('\n')
 	case fieldRetry:
-		retry, ok := parseRetry(value)
-		if !ok {
-			return nil
+		if delay, ok := parseRetry(value); ok {
+			if r.retry == nil {
+				r.retry = new(time.Duration)
+			}
+			*r.retry = delay
 		}
-		r.retry = retry
-		r.retrySet = true
 	}
 	return nil
 }
 
-// parseRetry parses the §9.2.6 retry field: a non-empty sequence of ASCII
-// decimal digits interpreted as milliseconds. Values too large for a
-// time.Duration are clamped instead of wrapping.
-//
-// Parsing is saturating but validation is not short-circuited after overflow:
-// every remaining byte must still be a digit, otherwise the entire field is
-// invalid and the previous retry value must be preserved.
-func parseRetry(b []byte) (time.Duration, bool) {
-	if len(b) == 0 {
+func parseRetry(value []byte) (time.Duration, bool) {
+	if len(value) == 0 {
 		return 0, false
 	}
-
-	var milliseconds uint64
-	var saturated bool
-	for _, c := range b {
+	var ms uint64
+	for _, c := range value {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
-		if saturated {
-			continue
-		}
-
-		digit := uint64(c - '0')
-		if milliseconds > maxRetryMS/10 ||
-			milliseconds == maxRetryMS/10 && digit > maxRetryMS%10 {
-			saturated = true
-			continue
-		}
-		milliseconds = milliseconds*10 + digit
+		// One millisecond beyond the duration range still fits in uint64
+		// with room for the next digit, so even a saturated field is validated.
+		ms = min(ms*10+uint64(c-'0'), maxRetryMS+1)
 	}
-	if saturated {
+	if ms > maxRetryMS {
 		return time.Duration(math.MaxInt64), true
 	}
-	return time.Duration(milliseconds) * time.Millisecond, true
-}
-
-// dispatch runs the §9.2.6 dispatch algorithm for a blank line. Step 1 copies
-// the id buffer into the last event ID string on every dispatch attempt, before
-// the empty-data check, so a standalone "id:" frame still updates reconnection
-// state. It reports ok=false when the data buffer is empty (nothing to
-// dispatch), still clearing the event-type buffer. The retry value is
-// stream-level and is never reset here.
-func (r *Reader) dispatch() (Message, bool) {
-	// Step 1.
-	r.lastEventID = r.idBuffer
-
-	// Step 2: empty data buffer → nothing dispatched.
-	if r.dataBuf.Len() == 0 {
-		r.eventType = ""
-		return Message{}, false
-	}
-
-	// Step 3: remove the trailing LF appended after the last data line.
-	buf := r.dataBuf.Bytes()
-	if n := len(buf); n > 0 && buf[n-1] == '\n' {
-		buf = buf[:n-1]
-	}
-	// Clone so the data does not alias dataBuf's storage, which Reset reuses.
-	data := bytes.Clone(buf)
-
-	event := r.eventType
-	if event == "" {
-		event = defaultEvent
-	}
-
-	r.dataBuf.Reset()
-	r.eventType = ""
-
-	return Message{
-		ID:    r.lastEventID,
-		Event: event,
-		Data:  data,
-	}, true
+	return time.Duration(ms) * time.Millisecond, true
 }

@@ -152,9 +152,9 @@ sr.MaxLineBytes = 512 * 1024 // 512 KiB per line
 ```
 
 A line exceeding the limit makes `Messages` yield a non-nil error. For untrusted
-streams, also set `MaxEventBytes` to bound the total data buffered for a single
-event (many small `data:` lines could otherwise grow without limit); exceeding it
-yields `ErrEventTooLarge`.
+streams, set `MaxEventBytes` to cap the byte length of `Message.Data`, including
+UTF-8 replacement characters and the newlines between data fields. A payload
+at the limit is accepted. A larger payload yields `ErrEventTooLarge`.
 
 ### JSON data
 

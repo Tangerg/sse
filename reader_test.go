@@ -79,18 +79,20 @@ func TestReaderLineLimitBetweenEvents(t *testing.T) {
 	}
 }
 
-// collectMessages reads all messages from a raw SSE string.
-func collectMessages(input string) ([]Message, error) {
-	r := NewReader(strings.NewReader(input))
-
-	var msgs []Message
-	for msg, err := range r.Messages() {
-		if err != nil {
-			return msgs, err
-		}
-		msgs = append(msgs, msg)
+func TestReaderMessagesOwnTheirData(t *testing.T) {
+	r := NewReader(strings.NewReader("data: first\n\ndata: later\n\n"))
+	msgs, err := collectAllFrom(r)
+	if err != nil || len(msgs) != 2 {
+		t.Fatalf("got %v, %v", msgs, err)
 	}
-	return msgs, nil
+	msgs[1].Data[0] = 'L'
+	if got := string(msgs[0].Data); got != "first" {
+		t.Errorf("first payload changed to %q", got)
+	}
+}
+
+func collectMessages(input string) ([]Message, error) {
+	return collectAllFrom(NewReader(strings.NewReader(input)))
 }
 
 func TestDecodeUTF8(t *testing.T) {

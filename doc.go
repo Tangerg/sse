@@ -31,8 +31,7 @@
 // read blocked on a stalled connection, close the underlying reader; to stop
 // early, break the loop. When a single data field may exceed 64 KiB (e.g. a
 // large JSON payload), raise [Reader.MaxLineBytes]. For untrusted input, set
-// [Reader.MaxEventBytes] to bound the total
-// size of one event.
+// [Reader.MaxEventBytes] to bound the decoded payload size.
 //
 // After the loop ends, [Reader.LastEventID] and [Reader.Retry] report the
 // reconnection state needed to reconnect — including values from standalone
