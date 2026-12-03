@@ -7,13 +7,11 @@ package sse
 //	cr          = %x000D ; U+000D CARRIAGE RETURN
 //	space       = %x0020 ; U+0020 SPACE
 //	colon       = %x003A ; U+003A COLON
-//	bom         = %xFEFF ; U+FEFF BYTE ORDER MARK
 const (
 	lf    = "\n"
 	cr    = "\r"
 	space = " "
 	colon = ":"
-	bom   = "\uFEFF"
 )
 
 // The four field names recognised by the parsing algorithm (§9.2.6).

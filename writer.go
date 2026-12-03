@@ -151,8 +151,7 @@ func writeField(buf *bytes.Buffer, field, value string) {
 }
 
 // writeData emits one "data" line per logical line in data, splitting on any SSE
-// line ending (CRLF, CR, LF) inline — equivalent to running splitLine but with
-// no per-call scanner allocation. When data ends on a terminator, or is empty,
+// line ending (CRLF, CR, LF). When data ends on a terminator, or is empty,
 // a trailing empty "data:" line is emitted so the receiver reassembles the
 // payload exactly and always dispatches the event.
 func writeData(buf *bytes.Buffer, data []byte) {

@@ -62,7 +62,7 @@ func BenchmarkReader_MultilineData(b *testing.B) {
 }
 
 // readerLargeDataInput is one event whose data field exceeds the default 64 KiB
-// scanner buffer, exercising a raised MaxLineBytes.
+// line limit, exercising a raised MaxLineBytes.
 var readerLargeDataInput = "data: " + strings.Repeat("x", 256*1024) + "\n\n"
 
 func BenchmarkReader_LargeData(b *testing.B) {
@@ -171,25 +171,21 @@ func BenchmarkWriter_Comment(b *testing.B) {
 	b.SetBytes(int64(buf.Len()))
 }
 
-// ----- splitLine -----
-
-func BenchmarkSplitLine(b *testing.B) {
-	cases := []struct {
-		name string
-		data []byte
-	}{
-		{"LF", []byte("hello world\nrest of buffer")},
-		{"CRLF", []byte("hello world\r\nrest of buffer")},
-		{"CR", []byte("hello world\rrest of buffer")},
-		{"no terminator atEOF", []byte("hello world")},
-	}
-	for _, tc := range cases {
+func BenchmarkReader_LineEndings(b *testing.B) {
+	for _, tc := range []struct{ name, ending string }{
+		{"LF", "\n"}, {"CR", "\r"}, {"CRLF", "\r\n"},
+	} {
 		b.Run(tc.name, func(b *testing.B) {
-			data := tc.data
-			atEOF := tc.name == "no terminator atEOF"
+			input := strings.Repeat("data: hello world"+tc.ending+tc.ending, 1000)
+			b.SetBytes(int64(len(input)))
 			b.ReportAllocs()
 			for range b.N {
-				_, _, _ = splitLine(data, atEOF)
+				r := NewReader(strings.NewReader(input))
+				for _, err := range r.Messages() {
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
 			}
 		})
 	}

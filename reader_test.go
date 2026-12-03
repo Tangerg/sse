@@ -18,6 +18,67 @@ func (r errorReader) Read([]byte) (int, error) {
 	return 0, r.err
 }
 
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestReaderDispatchesBeforeNextRead(t *testing.T) {
+	src := io.MultiReader(strings.NewReader("data: live\r\r"), readFunc(func([]byte) (int, error) {
+		t.Fatal("read past the blank line before yielding the event")
+		return 0, io.EOF
+	}))
+	for msg, err := range NewReader(src).Messages() {
+		if err != nil || string(msg.Data) != "live" {
+			t.Fatalf("got %q, %v", msg.Data, err)
+		}
+		return
+	}
+	t.Fatal("missing event")
+}
+
+func TestReaderPreservesTransportError(t *testing.T) {
+	for _, input := range []string{"da", "\uFEFF", "retry: 1500\ndata: ok\n\nretry: 2"} {
+		t.Run(strconv.Quote(input), func(t *testing.T) {
+			src := strings.NewReader(input)
+			r := NewReader(readFunc(func(p []byte) (int, error) {
+				n, err := src.Read(p)
+				if n > 0 && src.Len() == 0 {
+					return n, io.ErrUnexpectedEOF
+				}
+				return n, err
+			}))
+			msgs, err := collectAllFrom(r)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("error = %v, want unexpected EOF", err)
+			}
+			if strings.HasPrefix(input, "retry:") {
+				if len(msgs) != 1 || string(msgs[0].Data) != "ok" {
+					t.Fatalf("completed events = %v", msgs)
+				}
+				if d, ok := r.Retry(); !ok || d != 1500*time.Millisecond {
+					t.Errorf("truncated field changed Retry() to (%v, %v)", d, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestReaderLineLimitBetweenEvents(t *testing.T) {
+	r := NewReader(strings.NewReader("data:a\n\ndata:longer\n\n"))
+	r.MaxLineBytes = len("data:a")
+	for msg, err := range r.Messages() {
+		if err != nil || string(msg.Data) != "a" {
+			t.Fatalf("first event = %q, %v", msg.Data, err)
+		}
+		break
+	}
+	r.MaxLineBytes = len("data:longer")
+	msgs, err := collectAllFrom(r)
+	if err != nil || len(msgs) != 1 || string(msgs[0].Data) != "longer" {
+		t.Fatalf("after raising limit: got %v, %v", msgs, err)
+	}
+}
+
 // collectMessages reads all messages from a raw SSE string.
 func collectMessages(input string) ([]Message, error) {
 	r := NewReader(strings.NewReader(input))
@@ -30,48 +91,6 @@ func collectMessages(input string) ([]Message, error) {
 		msgs = append(msgs, msg)
 	}
 	return msgs, nil
-}
-
-func TestStripBOM(t *testing.T) {
-	t.Run("BOM stripped", func(t *testing.T) {
-		r, err := stripBOM(strings.NewReader("\uFEFFhello"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := io.ReadAll(r)
-		if string(got) != "hello" {
-			t.Errorf("got %q, want %q", got, "hello")
-		}
-	})
-
-	t.Run("no BOM passes through", func(t *testing.T) {
-		r, err := stripBOM(strings.NewReader("hello"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := io.ReadAll(r)
-		if string(got) != "hello" {
-			t.Errorf("got %q, want %q", got, "hello")
-		}
-	})
-
-	t.Run("empty reader", func(t *testing.T) {
-		r, err := stripBOM(strings.NewReader(""))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := io.ReadAll(r)
-		if len(got) != 0 {
-			t.Errorf("expected empty, got %q", got)
-		}
-	})
-
-	t.Run("read error is wrapped", func(t *testing.T) {
-		want := errors.New("read failed")
-		if _, err := stripBOM(errorReader{err: want}); !errors.Is(err, want) {
-			t.Fatalf("error = %v, want wrapped %v", err, want)
-		}
-	})
 }
 
 func TestDecodeUTF8(t *testing.T) {
@@ -130,7 +149,7 @@ func TestNewReader(t *testing.T) {
 		}
 	})
 
-	t.Run("BOM read error is yielded", func(t *testing.T) {
+	t.Run("initial read error is yielded", func(t *testing.T) {
 		want := errors.New("read failed")
 		r := NewReader(errorReader{err: want})
 		var got error
@@ -177,8 +196,6 @@ func TestReaderMaxLineBytes(t *testing.T) {
 		}
 	})
 
-	// A line larger than the scanner buffer surfaces via bufio; it must be
-	// normalised to the same ErrLineTooLong as the in-loop check.
 	t.Run("default limit rejects oversized line", func(t *testing.T) {
 		r := NewReader(strings.NewReader(input))
 		var gotErr error
@@ -233,8 +250,6 @@ func collectAllFrom(r *Reader) ([]Message, error) {
 }
 
 func TestReaderMessagesCalledTwice(t *testing.T) {
-	// A second call must reuse the existing scanner; once the stream is
-	// exhausted it yields nothing without error.
 	r := NewReader(strings.NewReader("id: 1\ndata: hello\n\n"))
 
 	first, err := collectAllFrom(r)

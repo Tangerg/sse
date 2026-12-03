@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Complete CR-terminated events arrive immediately on an open stream. A
+  following LF is consumed as part of the same terminator.
+- Readers preserve transport errors returned with the first bytes and discard
+  a field truncated by a transport failure. Completed fields still take effect.
+- Changes to `Reader.MaxLineBytes` between events apply to the next line.
+
 ## [0.0.6] - 2026-08-01
 
 ### Changed

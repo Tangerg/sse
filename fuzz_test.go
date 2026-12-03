@@ -58,7 +58,7 @@ func (d *dripReader) Read(p []byte) (int, error) {
 
 // FuzzChunking checks that parsing is independent of how the underlying reader
 // chunks the bytes: a byte-at-a-time (or small-chunk) reader must yield the same
-// events as a whole-buffer reader. This exercises splitLine's CR/LF/CRLF
+// events as a whole-buffer reader. This exercises CR/LF/CRLF
 // boundary handling under adversarial framing.
 func FuzzChunking(f *testing.F) {
 	for _, s := range []string{

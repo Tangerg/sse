@@ -1,19 +1,14 @@
 package sse
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 	"math"
 	"time"
 	"unicode/utf8"
 )
-
-// defaultMaxLineBytes matches the default maximum token size of bufio.Scanner.
-const defaultMaxLineBytes = 64 * 1024
 
 // maxRetryMS is the largest retry value, in milliseconds, that can be converted
 // to a time.Duration without overflowing int64 nanoseconds. Larger values are
@@ -34,8 +29,8 @@ var (
 // A Reader is not safe for concurrent use.
 type Reader struct {
 	// MaxLineBytes caps the size in bytes of a single line (one field), excluding
-	// its CR/LF terminator. A value of zero or less uses the 64 KiB default. It
-	// must be set before the first call to Messages; later changes have no effect.
+	// its CR/LF terminator. A value of zero or less uses the 64 KiB default. A
+	// change between events takes effect on the next line.
 	// Raise it when a single data field may exceed 64 KiB (e.g. a large JSON
 	// payload).
 	MaxLineBytes int
@@ -46,10 +41,8 @@ type Reader struct {
 	// streams, where many small data lines could otherwise grow without bound.
 	MaxEventBytes int
 
-	r       io.Reader
-	scanner *bufio.Scanner
-	err     error // terminal result, including io.EOF
-	maxLine int   // effective MaxLineBytes captured when scanner is created
+	lines lineReader
+	err   error // terminal result, including io.EOF
 
 	// Dispatch state (§9.2.6). idBuffer is the last-event-ID buffer, updated as
 	// soon as an id field is parsed. lastEventID is the "last event ID string",
@@ -72,24 +65,7 @@ func NewReader(r io.Reader) *Reader {
 	if r == nil {
 		panic("sse: reader cannot be nil")
 	}
-	return &Reader{r: r}
-}
-
-// stripBOM drops a single leading UTF-8 BOM if present (§9.2.6, first step of
-// the UTF-8 decode algorithm). It reads up to three bytes and either consumes
-// them on a match or prepends them back via io.MultiReader on a miss. A stream
-// shorter than three bytes is treated as having no BOM; only a real I/O error
-// is propagated.
-func stripBOM(r io.Reader) (io.Reader, error) {
-	var head [3]byte
-	n, err := io.ReadFull(r, head[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, fmt.Errorf("sse: reading BOM: %w", err)
-	}
-	if n == 3 && string(head[:]) == bom {
-		return r, nil
-	}
-	return io.MultiReader(bytes.NewReader(head[:n]), r), nil
+	return &Reader{lines: newLineReader(r)}
 }
 
 // Retry reports the stream's current reconnection time and whether the stream
@@ -116,43 +92,21 @@ func (r *Reader) LastEventID() string {
 // of stream, and discards any event left incomplete at EOF per §9.2.6. EOF and
 // errors are terminal: subsequent calls return the same result.
 func (r *Reader) read() (Message, error) {
-	if r.err != nil {
-		return Message{}, r.err
-	}
-	if r.scanner == nil {
-		if err := r.initScanner(); err != nil {
-			r.err = err
-			return Message{}, err
+	for r.err == nil {
+		line, err := r.lines.readLine(r.MaxLineBytes)
+		r.err = err
+		if line == nil {
+			break
 		}
-	}
-
-	for r.scanner.Scan() {
-		line := r.scanner.Bytes()
-		if len(line) > r.maxLine {
-			r.err = ErrLineTooLong
-			return Message{}, r.err
-		}
-		line = decodeUTF8(line)
 		if len(line) == 0 {
 			if msg, ok := r.dispatch(); ok {
 				return msg, nil
 			}
 			continue
 		}
-		if err := r.parseLine(line); err != nil {
+		if err := r.parseLine(decodeUTF8(line)); err != nil {
 			r.err = err
-			return Message{}, err
 		}
-	}
-
-	r.err = r.scanner.Err()
-	if errors.Is(r.err, bufio.ErrTooLong) {
-		// Normalise the scanner's buffer error to the package sentinel so both
-		// over-limit paths have the same matchable result.
-		r.err = ErrLineTooLong
-	}
-	if r.err == nil {
-		r.err = io.EOF
 	}
 	return Message{}, r.err
 }
@@ -169,8 +123,7 @@ func (r *Reader) read() (Message, error) {
 //
 // There is no context parameter: to interrupt a read that is blocked on a
 // stalled connection, close the underlying reader (e.g. resp.Body.Close());
-// to stop consuming, break out of the range loop. The scanner is created lazily
-// on the first call and reused across calls, so state is preserved between them.
+// to stop consuming, break out of the range loop. A later call resumes at the next event.
 func (r *Reader) Messages() iter.Seq2[Message, error] {
 	return func(yield func(Message, error) bool) {
 		for {
@@ -187,31 +140,6 @@ func (r *Reader) Messages() iter.Seq2[Message, error] {
 			}
 		}
 	}
-}
-
-// initScanner lazily builds the line scanner: it strips a leading BOM, splits on
-// SSE line endings, and sizes the buffer to hold one MaxLineBytes token plus the
-// framing overhead the scanner needs for EOF detection and CRLF terminators
-// (kept out of the advertised limit, which applies only to token bytes).
-func (r *Reader) initScanner() error {
-	stripped, err := stripBOM(r.r)
-	if err != nil {
-		return err
-	}
-	max := r.MaxLineBytes
-	if max <= 0 {
-		max = defaultMaxLineBytes
-	}
-	scannerMax := max
-	if max <= math.MaxInt-2 {
-		scannerMax += 2
-	}
-	sc := bufio.NewScanner(stripped)
-	sc.Split(splitLine)
-	sc.Buffer(make([]byte, 0, min(4096, scannerMax)), scannerMax)
-	r.scanner = sc
-	r.maxLine = max
-	return nil
 }
 
 // decodeUTF8 applies the Encoding Standard's UTF-8 decoder in replacement
@@ -309,7 +237,7 @@ func decodeUTF8(p []byte) []byte {
 // the field buffers in place. It returns ErrEventTooLarge when appending data
 // would exceed MaxEventBytes.
 //
-// line is owned by the scanner and is invalidated by the next Scan. Values that
+// line may alias the input buffer until the next read. Values that
 // must outlive this call (idBuffer, eventType) are copied to string at the point
 // of storage; data flows straight into dataBuf.
 func (r *Reader) parseLine(line []byte) error {

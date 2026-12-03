@@ -1,47 +1,71 @@
 package sse
 
-import "bytes"
+import (
+	"bufio"
+	"bytes"
+	"io"
+)
 
-// splitLine is a [bufio.SplitFunc] that splits on every SSE line ending.
-//
-// Per §9.2.5 the valid end-of-line sequences are:
-//
-//	end-of-line = ( cr lf / cr / lf )
-//	cr          = %x000D ; U+000D CARRIAGE RETURN
-//	lf          = %x000A ; U+000A LINE FEED
-//
-// §9.2.6 further treats a CR not followed by LF and an LF not preceded by CR
-// as independent line endings.
-//
-// Adversarial chunking matters here: when the underlying [io.Reader] hands
-// the scanner a buffer that ends with a lone CR, that CR may be the first
-// half of an as-yet-unread CRLF pair. The function therefore requests more
-// data (returns 0, nil, nil) when the only terminator is a trailing CR and
-// atEOF is false. At EOF the same input is treated as a final lone-CR
-// terminator. Tokens never include the terminator bytes.
-func splitLine(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if atEOF && len(data) == 0 {
-		return 0, nil, nil
-	}
+const (
+	defaultMaxLineBytes = 64 * 1024
+	lineEndings         = "\r\n"
+	byteOrderMark       = '\uFEFF'
+)
 
-	i := bytes.IndexAny(data, "\r\n")
-	if i < 0 {
-		// No terminator yet. Flush whatever remains at EOF; otherwise wait.
-		if atEOF {
-			return len(data), data, nil
+type lineReader struct {
+	input *bufio.Reader
+	// A CR ends the current line immediately. Its optional LF belongs to the
+	// next read, just as an optional BOM belongs to the first read.
+	skipLeading rune
+}
+
+func newLineReader(src io.Reader) lineReader {
+	return lineReader{input: bufio.NewReader(src), skipLeading: byteOrderMark}
+}
+
+// A returned line is valid until the next read. Clean EOF can finish a final
+// field. A transport failure discards the unterminated fragment.
+func (r *lineReader) readLine(limit int) ([]byte, error) {
+	if r.skipLeading != 0 {
+		ch, _, err := r.input.ReadRune()
+		if err != nil {
+			return nil, err
 		}
-		return 0, nil, nil
+		if ch != r.skipLeading {
+			_ = r.input.UnreadRune()
+		}
+		r.skipLeading = 0
 	}
-
-	// A trailing CR is ambiguous until another byte arrives: it could be a lone
-	// terminator or the first half of CRLF.
-	if data[i] == '\r' && i+1 == len(data) && !atEOF {
-		return 0, nil, nil
+	if limit <= 0 {
+		limit = defaultMaxLineBytes
 	}
-
-	advance = i + 1
-	if data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n' {
-		advance++
+	var line []byte
+	for {
+		if _, err := r.input.Peek(1); err != nil {
+			if err == io.EOF {
+				return line, err
+			}
+			return nil, err
+		}
+		chunk, _ := r.input.Peek(r.input.Buffered())
+		end := bytes.IndexAny(chunk, lineEndings)
+		if end < 0 {
+			end = len(chunk)
+		}
+		if end > limit-len(line) {
+			return nil, ErrLineTooLong
+		}
+		if end < len(chunk) {
+			if chunk[end] == '\r' {
+				r.skipLeading = '\n'
+			}
+			_, _ = r.input.Discard(end + 1)
+			if line == nil {
+				return chunk[:end], nil
+			}
+			return append(line, chunk[:end]...), nil
+		}
+		line = append(line, chunk...)
+		_, _ = r.input.Discard(len(chunk))
 	}
-	return advance, data[:i], nil
 }

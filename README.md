@@ -143,9 +143,8 @@ for msg, err := range sr.Messages() {
 
 ### Large payloads
 
-The default per-line limit is 64 KiB. Raise `MaxLineBytes` before the first call
-to `Messages` when a single `data` field may be larger (e.g. a serialised JSON
-object):
+The default per-line limit is 64 KiB. Raise `MaxLineBytes` for larger fields,
+such as a serialised JSON object. The limit applies to the next line read.
 
 ```go
 sr := sse.NewReader(r)

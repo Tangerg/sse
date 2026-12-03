@@ -30,8 +30,8 @@
 // other source use [NewReader]. There is no context parameter: to interrupt a
 // read blocked on a stalled connection, close the underlying reader; to stop
 // early, break the loop. When a single data field may exceed 64 KiB (e.g. a
-// large JSON payload), raise [Reader.MaxLineBytes] before the first call to
-// Messages; for untrusted input, set [Reader.MaxEventBytes] to bound the total
+// large JSON payload), raise [Reader.MaxLineBytes]. For untrusted input, set
+// [Reader.MaxEventBytes] to bound the total
 // size of one event.
 //
 // After the loop ends, [Reader.LastEventID] and [Reader.Retry] report the
