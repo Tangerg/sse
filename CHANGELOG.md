@@ -6,20 +6,45 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed (breaking)
+## [0.1.0] - 2026-12-03
 
-- `Writer.SetLastEventID(id)` sends a standalone ID update. Replace
-  `w.ResetID()` with `w.SetLastEventID("")` to clear the ID.
-- `Writer.Write` sends the effective `Message.ID` on every event. An empty ID
-  now clears the receiver's last event ID. Publishers that share an ID across
-  events should supply that ID on each message. Relays can pass a decoded
-  message directly to `Write`, including after an ID reset.
+Upgrade with `go get github.com/Tangerg/sse@v0.1.0` (Go 1.23 or later).
 
-### Fixed
+### Breaking changes and migration from v0.0.6
+
+On the wire, omitting the `id` field lets an event inherit the previous ID.
+An empty `id:` field clears that ID when the block ends with a blank line.
+After a reset, a reconnecting browser omits the `Last-Event-ID` header until
+a new nonempty ID takes effect. [WHATWG HTML §9.2.6](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)
+
+- Replace `w.ResetID()` with `w.SetLastEventID("")`. Both write the same
+  `id:\n\n` control frame without dispatching a message. To set a checkpoint
+  without sending data, pass a nonempty ID to `SetLastEventID`.
+- The Go writer now emits the effective `Message.ID` on every call to
+  `Write`. In v0.0.6, leaving `ID` empty omitted the field. In v0.1.0, it
+  writes `id:` and clears the receiver's ID. Supply the same ID on each
+  message that shares a checkpoint. A relay can forward a decoded `Message`
+  directly to `Write` and preserve an upstream reset.
+
+For example, these two events share checkpoint `42`. The final call clears it.
+
+```go
+for _, payload := range []string{"first", "second"} {
+	if err := w.Write(sse.Message{ID: "42", Data: []byte(payload)}); err != nil {
+		return err
+	}
+}
+return w.SetLastEventID("")
+```
+
+### Added
 
 - `Reader.RetryMilliseconds` and `Writer.RetryMilliseconds` can relay an
   exact decimal reconnection delay, including values beyond Go's duration range.
   `Reader.Retry` limits only the conversion to `time.Duration`.
+
+### Fixed
+
 - `NewHTTPReader` checks the media type of the last supplied `Content-Type`
   header using ASCII case-insensitive matching. MIME parameters do not affect
   event-stream recognition or UTF-8 decoding.
@@ -155,7 +180,8 @@ Initial release.
 
 [0.0.2]: https://github.com/Tangerg/sse/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Tangerg/sse/releases/tag/v0.0.1
-[Unreleased]: https://github.com/Tangerg/sse/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/Tangerg/sse/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Tangerg/sse/compare/v0.0.6...v0.1.0
 [0.0.6]: https://github.com/Tangerg/sse/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/Tangerg/sse/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/Tangerg/sse/compare/v0.0.3...v0.0.4
