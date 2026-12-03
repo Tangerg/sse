@@ -109,8 +109,6 @@ func TestSpec_RetryRequiresOnlyDigits(t *testing.T) {
 		{"leading letter", "retry: a100\n"},
 		{"fractional", "retry: 1.5\n"},
 		{"hex", "retry: 0xff\n"},
-		// Overflowing digits followed by a non-digit: must be ignored for the
-		// non-digit, not clamped as an overflowing integer.
 		{"overflow then non-digit suffix", "retry: 999999999999999999999999x\n"},
 	}
 	for _, tc := range cases {

@@ -67,6 +67,7 @@ func FuzzChunking(f *testing.F) {
 		"data: x\n\ndata: y\r\r",
 		"\uFEFFdata: bom\n\n",
 		"id: 1\ndata: hi\r\n\r\n",
+		"retry: 00099999999999999999999999\r\nretry: invalid\n",
 	} {
 		f.Add([]byte(s), 1, 0, 0)
 	}
@@ -86,11 +87,9 @@ func FuzzChunking(f *testing.F) {
 		if !errors.Is(gotErr, wantErr) || !reflect.DeepEqual(got, want) {
 			t.Fatalf("whole: %q, %v; chunk size %d: %q, %v", want, wantErr, chunk, got, gotErr)
 		}
-		wantRetry, wantSet := whole.Retry()
-		gotRetry, gotSet := split.Retry()
-		if split.LastEventID() != whole.LastEventID() || gotRetry != wantRetry || gotSet != wantSet {
-			t.Errorf("whole: ID %q, retry (%v, %t); chunk size %d: ID %q, retry (%v, %t)",
-				whole.LastEventID(), wantRetry, wantSet, chunk, split.LastEventID(), gotRetry, gotSet)
+		if split.LastEventID() != whole.LastEventID() || split.RetryMilliseconds() != whole.RetryMilliseconds() {
+			t.Errorf("whole: ID %q, retry %q; chunk size %d: ID %q, retry %q",
+				whole.LastEventID(), whole.RetryMilliseconds(), chunk, split.LastEventID(), split.RetryMilliseconds())
 		}
 	})
 }

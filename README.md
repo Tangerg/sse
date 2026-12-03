@@ -82,14 +82,14 @@ stream. Further calls return the same error.
 successive messages when they share a reconnection point. An empty ID
 clears that point, including when forwarding a message from a reader.
 
-`Retry` and `ResetID` emit standalone control frames — a new reconnection time,
-or a reset of the last event ID — without dispatching an event:
+`Retry` and `SetLastEventID` can update a client's reconnection state without
+dispatching an event. An empty ID clears the reconnection point.
 
 ```go
 if err := sw.Retry(10 * time.Second); err != nil {
     return err
 }
-return sw.ResetID()
+return sw.SetLastEventID("checkpoint-42")
 ```
 
 ## Reading
@@ -123,6 +123,9 @@ close `resp.Body`; to stop consuming, break out of the loop.
 After the loop ends, `LastEventID()` and `Retry()` report the reconnection
 state. An ID takes effect at a blank line, including in a standalone frame.
 A retry takes effect at its line ending. An unterminated final field is discarded.
+`Retry()` returns the largest Go duration if the delay exceeds that range.
+A relay can forward the exact digits, including leading zeros, with
+`sw.RetryMilliseconds(sr.RetryMilliseconds())` after a delay has been received.
 
 ```go
 if id := sr.LastEventID(); id != "" {
@@ -190,7 +193,7 @@ Implements the core parsing/serialisation of WHATWG HTML Living Standard §9.2:
 | All three line endings: LF, CR, CRLF | §9.2.5 `end-of-line` |
 | One leading space after `:` stripped from values | §9.2.6 |
 | `id` values containing NUL ignored on read; rejected on write | §9.2.6 |
-| `retry` values with non-digit characters ignored; overflow clamped | §9.2.6 |
+| `retry` accepts only ASCII decimal digits and preserves the full delay | §9.2.6 |
 | Trailing LF removed from the data buffer on dispatch | §9.2.6 |
 | Events with an empty data buffer discarded on read | §9.2.6 |
 | Last-event-ID and retry persist across events | §9.2.6 |

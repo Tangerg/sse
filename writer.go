@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
-	"time"
 	"unicode/utf8"
 )
 
@@ -49,28 +47,14 @@ func (w *Writer) Write(msg Message) error {
 	})
 }
 
-// Retry sets the reconnection delay without dispatching an event. It rounds
-// fractional milliseconds up and returns an error for a negative delay.
-func (w *Writer) Retry(delay time.Duration) error {
+// SetLastEventID sets the receiver's reconnection ID without dispatching an
+// event. An empty ID clears it.
+func (w *Writer) SetLastEventID(id string) error {
 	return w.writeFrame(func(f *frame) error {
-		if delay < 0 {
-			return fmt.Errorf("sse: retry delay must not be negative: %v", delay)
+		if err := validateEventID(id); err != nil {
+			return err
 		}
-		ms := delay.Milliseconds()
-		if delay%time.Millisecond != 0 {
-			ms++
-		}
-		f.field(fieldRetry, []byte(strconv.FormatInt(ms, 10)))
-		f.WriteByte(lf)
-		return nil
-	})
-}
-
-// ResetID clears the receiver's last event ID without dispatching an event.
-func (w *Writer) ResetID() error {
-	return w.writeFrame(func(f *frame) error {
-		f.field(fieldID, nil)
-		f.WriteByte(lf)
+		f.control(fieldID, []byte(id))
 		return nil
 	})
 }
@@ -105,6 +89,11 @@ func (w *Writer) writeFrame(encode func(*frame) error) error {
 }
 
 type frame struct{ bytes.Buffer }
+
+func (f *frame) control(name string, value []byte) {
+	f.field(name, value)
+	f.WriteByte(lf)
+}
 
 func (f *frame) field(name string, value []byte) {
 	f.WriteString(name)

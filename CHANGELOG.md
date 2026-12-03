@@ -8,6 +8,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- `Writer.SetLastEventID(id)` sends a standalone ID update. Replace
+  `w.ResetID()` with `w.SetLastEventID("")` to clear the ID.
 - `Writer.Write` sends the effective `Message.ID` on every event. An empty ID
   now clears the receiver's last event ID. Publishers that share an ID across
   events should supply that ID on each message. Relays can pass a decoded
@@ -15,6 +17,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Reader.RetryMilliseconds` and `Writer.RetryMilliseconds` can relay an
+  exact decimal reconnection delay, including values beyond Go's duration range.
+  `Reader.Retry` limits only the conversion to `time.Duration`.
 - `NewHTTPReader` checks the media type of the last supplied `Content-Type`
   header using ASCII case-insensitive matching. MIME parameters do not affect
   event-stream recognition or UTF-8 decoding.

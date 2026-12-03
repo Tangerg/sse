@@ -6,11 +6,7 @@ import (
 	"errors"
 	"io"
 	"iter"
-	"math"
-	"time"
 )
-
-const maxRetryMS = uint64(math.MaxInt64 / int64(time.Millisecond))
 
 var (
 	// ErrEventTooLarge means the decoded payload exceeds [Reader.MaxEventBytes].
@@ -34,11 +30,11 @@ type Reader struct {
 	// and joining data lines with LF. A value of zero or less means unlimited.
 	MaxEventBytes int
 
-	lines       lineReader
-	err         error // terminal result, including io.EOF
-	lastEventID string
-	retry       *time.Duration
-	data        bytes.Buffer
+	lines             lineReader
+	err               error // terminal result, including io.EOF
+	lastEventID       string
+	retryMilliseconds []byte
+	data              bytes.Buffer
 }
 
 // NewReader returns a Reader that parses r when iteration begins. It panics if
@@ -48,15 +44,6 @@ func NewReader(r io.Reader) *Reader {
 		panic("sse: reader cannot be nil")
 	}
 	return &Reader{lines: newLineReader(r)}
-}
-
-// Retry reports the last valid reconnection delay and whether one has been
-// received. A completed retry line takes effect even when no event follows.
-func (r *Reader) Retry() (time.Duration, bool) {
-	if r.retry == nil {
-		return 0, false
-	}
-	return *r.retry, true
 }
 
 // LastEventID reports the ID committed at the most recent blank line,
@@ -133,31 +120,9 @@ func (r *Reader) applyField(msg *Message, line []byte) error {
 		r.data.Write(value)
 		r.data.WriteByte(lf)
 	case fieldRetry:
-		if delay, ok := parseRetry(value); ok {
-			if r.retry == nil {
-				r.retry = new(time.Duration)
-			}
-			*r.retry = delay
+		if validRetryMilliseconds(value) {
+			r.retryMilliseconds = append(r.retryMilliseconds[:0], value...)
 		}
 	}
 	return nil
-}
-
-func parseRetry(value []byte) (time.Duration, bool) {
-	if len(value) == 0 {
-		return 0, false
-	}
-	var ms uint64
-	for _, c := range value {
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		// One millisecond beyond the duration range still fits in uint64
-		// with room for the next digit, so even a saturated field is validated.
-		ms = min(ms*10+uint64(c-'0'), maxRetryMS+1)
-	}
-	if ms > maxRetryMS {
-		return time.Duration(math.MaxInt64), true
-	}
-	return time.Duration(ms) * time.Millisecond, true
 }

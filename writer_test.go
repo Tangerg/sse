@@ -50,7 +50,10 @@ func TestWriterStopsAfterPartialFrame(t *testing.T) {
 			if err := w.Write(Message{Data: []byte("first")}); !errors.Is(err, tc.want) {
 				t.Fatalf("partial write returned %v, want %v", err, tc.want)
 			}
-			for _, err := range []error{w.Comment("ping"), w.Retry(0), w.ResetID(), w.Write(Message{})} {
+			for _, err := range []error{
+				w.Comment("ping"), w.Retry(0), w.RetryMilliseconds("invalid"),
+				w.SetLastEventID(""), w.Write(Message{}),
+			} {
 				if !errors.Is(err, tc.want) {
 					t.Errorf("operation on failed stream returned %v, want %v", err, tc.want)
 				}
@@ -73,6 +76,12 @@ func TestWriterCanContinueAfterInvalidInput(t *testing.T) {
 		w.Write(Message{ID: "first", Data: []byte{0xff}}),
 		w.Comment("\xff"),
 		w.Retry(-1),
+		w.RetryMilliseconds(""),
+		w.RetryMilliseconds("１"),
+		w.RetryMilliseconds("1\ndata: injected"),
+		w.SetLastEventID("bad\nid"),
+		w.SetLastEventID("bad\x00id"),
+		w.SetLastEventID("\xff"),
 	} {
 		if err == nil {
 			t.Fatal("invalid input accepted")
@@ -300,7 +309,8 @@ func TestWriterPropagatesWriteFailures(t *testing.T) {
 		{"Write", func(w *Writer) error { return w.Write(Message{Data: []byte("x")}) }},
 		{"Comment", func(w *Writer) error { return w.Comment("ping") }},
 		{"Retry", func(w *Writer) error { return w.Retry(1) }},
-		{"ResetID", func(w *Writer) error { return w.ResetID() }},
+		{"RetryMilliseconds", func(w *Writer) error { return w.RetryMilliseconds("0") }},
+		{"SetLastEventID", func(w *Writer) error { return w.SetLastEventID("1") }},
 	}
 	for _, op := range operations {
 		t.Run(op.name, func(t *testing.T) {

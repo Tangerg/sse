@@ -76,14 +76,58 @@ func TestWriterRetrySubMillisecondRoundsUp(t *testing.T) {
 	}
 }
 
-func TestWriterResetIDFrame(t *testing.T) {
-	var buf bytes.Buffer
-	w := NewWriter(&buf)
-	if err := w.ResetID(); err != nil {
-		t.Fatal(err)
+func TestWriterSetLastEventID(t *testing.T) {
+	for _, tc := range []struct{ id, wire string }{
+		{"", "id:\n\n"},
+		{" 7:東京", "id:  7:東京\n\n"},
+	} {
+		var buf bytes.Buffer
+		if err := NewWriter(&buf).SetLastEventID(tc.id); err != nil {
+			t.Fatal(err)
+		}
+		if got := buf.String(); got != tc.wire {
+			t.Fatalf("wire = %q, want %q", got, tc.wire)
+		}
+		buf.WriteString("data: next\n\n")
+		r := NewReader(&buf)
+		msgs, err := collectMessages(r)
+		if err != nil || len(msgs) != 1 || msgs[0].ID != tc.id || r.LastEventID() != tc.id {
+			t.Errorf("last ID %q, messages %q, error %v", r.LastEventID(), msgs, err)
+		}
 	}
-	if got := buf.String(); got != "id:\n\n" {
-		t.Errorf("got %q, want %q", got, "id:\n\n")
+}
+
+func TestRetryMillisecondsRelay(t *testing.T) {
+	for _, digits := range []string{"0", "00042", "9223372036855", strings.Repeat("9", 80)} {
+		r := NewReader(strings.NewReader("retry: " + digits + "\rretry: invalid\nretry: 1"))
+		if r.RetryMilliseconds() != "" {
+			t.Fatal("new reader already has a delay")
+		}
+		msgs, err := collectMessages(r)
+		if err != nil || len(msgs) != 0 {
+			t.Fatalf("retry-only stream yielded %q, %v", msgs, err)
+		}
+		var dst bytes.Buffer
+		if err := NewWriter(&dst).RetryMilliseconds(r.RetryMilliseconds()); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := dst.String(), "retry: "+digits+"\n\n"; got != want {
+			t.Errorf("forwarded %q, want %q", got, want)
+		}
+	}
+}
+
+func TestRetryMillisecondsSnapshot(t *testing.T) {
+	r := NewReader(strings.NewReader("retry: 0010\ndata: a\n\nretry: 0020\ndata: b\n\n"))
+	var delays []string
+	for _, err := range r.Messages() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		delays = append(delays, r.RetryMilliseconds())
+	}
+	if len(delays) != 2 || delays[0] != "0010" || delays[1] != "0020" {
+		t.Errorf("delays = %q", delays)
 	}
 }
 
@@ -234,13 +278,13 @@ func TestControlFrameRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("Writer.ResetID to Reader.LastEventID", func(t *testing.T) {
+	t.Run("standalone reset after a dispatched event", func(t *testing.T) {
 		var buf bytes.Buffer
 		w := NewWriter(&buf)
 		if err := w.Write(Message{ID: "5", Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.ResetID(); err != nil {
+		if err := w.SetLastEventID(""); err != nil {
 			t.Fatal(err)
 		}
 		r := NewReader(&buf)
@@ -252,7 +296,7 @@ func TestControlFrameRoundTrip(t *testing.T) {
 			t.Fatalf("got %v, want one message with id=5", msgs)
 		}
 		if got := r.LastEventID(); got != "" {
-			t.Errorf("LastEventID() = %q, want empty after ResetID", got)
+			t.Errorf("LastEventID() = %q, want empty after reset", got)
 		}
 	})
 }
