@@ -9,15 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  # Lint runs once on a stable toolchain with a pinned staticcheck, so it is
-  # reproducible and does not download a newer toolchain inside the test matrix.
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: stable
+          # Staticcheck must understand this toolchain's compiler export data.
+          go-version: '1.27.4'
           cache: false
 
       - name: gofmt
@@ -30,20 +29,24 @@ jobs:
           fi
 
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   test:
+    name: test (${{ matrix.version || matrix.file }})
     runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
     strategy:
       matrix:
-        # Keep the lower bound exact so newer patch releases cannot mask an
-        # accidental dependency on behavior absent from the promised minimum.
-        go: ['1.23.0', 'stable']
+        include:
+          - file: go.mod
+          - version: stable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: ${{ matrix.go }}
+          go-version: ${{ matrix.version }}
+          go-version-file: ${{ matrix.file }}
           cache: false
 
       - name: vet
