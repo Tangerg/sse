@@ -76,14 +76,12 @@ func (r *Reader) read() (Message, error) {
 	msg := Message{ID: r.lastEventID}
 	for r.err == nil {
 		line, err := r.lines.readLine(r.MaxLineBytes)
-		r.err = err
-		if line == nil {
+		if err != nil {
+			r.err = err
 			break
 		}
 		if len(line) > 0 {
-			if err := r.applyField(&msg, line); err != nil {
-				r.err = err
-			}
+			r.err = r.applyField(&msg, line)
 			continue
 		}
 

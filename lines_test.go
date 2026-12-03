@@ -16,25 +16,24 @@ func TestLineReader(t *testing.T) {
 		{"", nil},
 		{"\uFEFF", nil},
 		{"\n\r\r\n", []string{"", "", ""}},
-		{"a\rb\nc\r\nd", []string{"a", "b", "c", "d"}},
+		{"a\rb\nc\r\nd", []string{"a", "b", "c"}},
 		{"\uFEFFa\r", []string{"a"}},
-		{"\uFEFF\uFEFFb", []string{"\uFEFFb"}},
-		{"\xef\xbb", []string{"\xef\xbb"}},
+		{"\uFEFF\uFEFFb\n", []string{"\uFEFFb"}},
+		{"\xef\xbb", nil},
+		{"\xef\xbb\n", []string{"\xef\xbb"}},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			r := newLineReader(iotest.OneByteReader(strings.NewReader(tc.input)))
 			var lines []string
 			for {
 				line, err := r.readLine(0)
-				if line != nil {
-					lines = append(lines, string(line))
-				}
 				if err == io.EOF {
 					break
 				}
 				if err != nil {
 					t.Fatal(err)
 				}
+				lines = append(lines, string(line))
 			}
 			if !slices.Equal(lines, tc.lines) {
 				t.Errorf("lines = %q, want %q", lines, tc.lines)

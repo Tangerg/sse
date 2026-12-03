@@ -271,15 +271,27 @@ func TestSpec_RetryZeroIsSet(t *testing.T) {
 	}
 }
 
-// Field processing is not conditional on dispatch: a retry line immediately
-// before EOF still updates the stream's reconnection time.
-func TestSpec_TrailingRetryAtEOFIsProcessed(t *testing.T) {
-	r := NewReader(strings.NewReader("retry: 2500"))
-	if _, err := collectAllFrom(r); err != nil {
-		t.Fatal(err)
-	}
-	if retry, ok := r.Retry(); !ok || retry != 2500*time.Millisecond {
-		t.Errorf("Retry() = (%v, %v), want (2.5s, true)", retry, ok)
+// The field production in §9.2.5 ends in CR, LF or CRLF. A blank line is
+// needed only to dispatch an event.
+func TestSpec_RetryAtEOF(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  time.Duration
+		set   bool
+	}{
+		{"retry: 2500", 0, false},
+		{"retry: 1000\nretry: 2", time.Second, true},
+		{"retry: 2500\n", 2500 * time.Millisecond, true},
+		{"retry: 2500\r", 2500 * time.Millisecond, true},
+		{"retry: 2500\r\n", 2500 * time.Millisecond, true},
+	} {
+		r := NewReader(strings.NewReader(tc.input))
+		if msgs, err := collectAllFrom(r); err != nil || len(msgs) != 0 {
+			t.Fatalf("%q yielded %v, %v", tc.input, msgs, err)
+		}
+		if d, ok := r.Retry(); d != tc.want || ok != tc.set {
+			t.Errorf("%q: Retry() = (%v, %t), want (%v, %t)", tc.input, d, ok, tc.want, tc.set)
+		}
 	}
 }
 

@@ -25,8 +25,8 @@ func newLineReader(src io.Reader) lineReader {
 	return lineReader{input: bufio.NewReader(src), skipLeading: byteOrderMark}
 }
 
-// A returned line is valid until the next read. Clean EOF can finish a final
-// field. A transport failure discards the unterminated fragment.
+// A returned line excludes its terminator and is valid until the next read.
+// EOF discards any fragment still waiting for a terminator.
 func (r *lineReader) readLine(limit int) ([]byte, error) {
 	if r.skipLeading != 0 {
 		ch, _, err := r.input.ReadRune()
@@ -44,9 +44,6 @@ func (r *lineReader) readLine(limit int) ([]byte, error) {
 	var line []byte
 	for {
 		if _, err := r.input.Peek(1); err != nil {
-			if err == io.EOF {
-				return line, err
-			}
 			return nil, err
 		}
 		chunk, _ := r.input.Peek(r.input.Buffered())

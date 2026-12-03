@@ -20,7 +20,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Complete CR-terminated events arrive immediately on an open stream. A
   following LF is consumed as part of the same terminator.
 - Readers preserve transport errors returned with the first bytes and discard
-  a field truncated by a transport failure. Completed fields still take effect.
+  an unterminated field at EOF or on a transport failure. A final retry field
+  requires a line ending to take effect.
 - Changes to `Reader.MaxLineBytes` between events apply to the next line.
 - `Reader.MaxEventBytes` now accepts decoded payloads exactly at the limit,
   including payloads with multiple data fields.
