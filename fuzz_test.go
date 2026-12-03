@@ -2,16 +2,14 @@ package sse
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
-// FuzzReader checks that parsing arbitrary bytes never panics and always
-// terminates. Correctness of specific outputs is covered by the table tests;
-// this guards the state machine against malformed input.
 func FuzzReader(f *testing.F) {
 	seeds := []string{
 		"",
@@ -30,36 +28,38 @@ func FuzzReader(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, in []byte) {
 		r := NewReader(bytes.NewReader(in))
-		r.MaxLineBytes = len(in) + 16 // never fail solely on the line-size limit
-		for _, err := range r.Messages() {
+		r.MaxLineBytes = len(in)
+		for msg, err := range r.Messages() {
 			if err != nil {
-				break
+				t.Fatal(err)
+			}
+			if !utf8.ValidString(msg.ID) || !utf8.ValidString(msg.Event) || !utf8.Valid(msg.Data) {
+				t.Fatalf("malformed UTF-8 in decoded message: %q", msg)
+			}
+			if msg.Event == "" || msg.ID != r.LastEventID() {
+				t.Fatalf("dispatched %q with last ID %q", msg, r.LastEventID())
 			}
 		}
 	})
 }
 
-// dripReader returns at most n bytes per Read, forcing tokens (and line endings
+// chunkReader returns at most n bytes per Read, forcing tokens (and line endings
 // such as CRLF) to straddle Read boundaries.
-type dripReader struct {
+type chunkReader struct {
 	data []byte
 	n    int
 }
 
-func (d *dripReader) Read(p []byte) (int, error) {
+func (d *chunkReader) Read(p []byte) (int, error) {
 	if len(d.data) == 0 {
 		return 0, io.EOF
 	}
-	k := min(len(p), min(d.n, len(d.data)))
+	k := min(len(p), d.n, len(d.data))
 	copy(p, d.data[:k])
 	d.data = d.data[k:]
 	return k, nil
 }
 
-// FuzzChunking checks that parsing is independent of how the underlying reader
-// chunks the bytes: a byte-at-a-time (or small-chunk) reader must yield the same
-// events as a whole-buffer reader. This exercises CR/LF/CRLF
-// boundary handling under adversarial framing.
 func FuzzChunking(f *testing.F) {
 	for _, s := range []string{
 		"data: a\r\n\r\n",
@@ -68,43 +68,29 @@ func FuzzChunking(f *testing.F) {
 		"\uFEFFdata: bom\n\n",
 		"id: 1\ndata: hi\r\n\r\n",
 	} {
-		f.Add([]byte(s), 1)
+		f.Add([]byte(s), 1, 0, 0)
 	}
 
-	// collect returns a canonical string covering every observable field of every
-	// event plus the final reconnection state, so chunking must not change ID,
-	// Retry, LastEventID, or the trailing Retry either.
-	collect := func(r *Reader) (string, error) {
-		var b strings.Builder
-		for msg, err := range r.Messages() {
-			if err != nil {
-				return b.String(), err
-			}
-			fmt.Fprintf(&b, "id=%q event=%q data=%q\n", msg.ID, msg.Event, msg.Data)
-		}
-		d, ok := r.Retry()
-		fmt.Fprintf(&b, "final: lastID=%q retry=%d,%t", r.LastEventID(), d, ok)
-		return b.String(), nil
-	}
+	f.Add([]byte("id: 1\n\ndata: first\n\ndata: too long\n\n"), 2, len("data: first"), 0)
+	f.Add([]byte("data:a\rdata:b\r\r"), 1, 0, 2)
 
-	f.Fuzz(func(t *testing.T, in []byte, chunk int) {
-		if chunk < 1 {
-			chunk = 1
-		}
-
+	f.Fuzz(func(t *testing.T, in []byte, chunk, lineLimit, eventLimit int) {
 		whole := NewReader(bytes.NewReader(in))
-		whole.MaxLineBytes = len(in) + 16
-		want, wErr := collect(whole)
-
-		dripped := NewReader(&dripReader{data: append([]byte(nil), in...), n: chunk})
-		dripped.MaxLineBytes = len(in) + 16
-		got, gErr := collect(dripped)
-
-		if (wErr == nil) != (gErr == nil) {
-			t.Fatalf("error mismatch: whole=%v dripped=%v", wErr, gErr)
+		split := NewReader(&chunkReader{data: in, n: max(1, chunk)})
+		for _, r := range []*Reader{whole, split} {
+			r.MaxLineBytes = lineLimit
+			r.MaxEventBytes = eventLimit
 		}
-		if want != got {
-			t.Errorf("chunking changed the result (in=%q chunk=%d):\nwhole:\n%s\ndripped:\n%s", in, chunk, want, got)
+		want, wantErr := collectMessages(whole)
+		got, gotErr := collectMessages(split)
+		if !errors.Is(gotErr, wantErr) || !reflect.DeepEqual(got, want) {
+			t.Fatalf("whole: %q, %v; chunk size %d: %q, %v", want, wantErr, chunk, got, gotErr)
+		}
+		wantRetry, wantSet := whole.Retry()
+		gotRetry, gotSet := split.Retry()
+		if split.LastEventID() != whole.LastEventID() || gotRetry != wantRetry || gotSet != wantSet {
+			t.Errorf("whole: ID %q, retry (%v, %t); chunk size %d: ID %q, retry (%v, %t)",
+				whole.LastEventID(), wantRetry, wantSet, chunk, split.LastEventID(), gotRetry, gotSet)
 		}
 	})
 }
@@ -142,8 +128,8 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 
 		r := NewReader(&buf)
-		r.MaxLineBytes = len(data) + 16
-		msgs, err := collectAllFrom(r)
+		r.MaxLineBytes = buf.Len()
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatalf("read back: %v", err)
 		}

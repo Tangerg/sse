@@ -9,10 +9,6 @@ import (
 	"time"
 )
 
-// ---------------------------------------------------------------------------
-// Writer control frames
-// ---------------------------------------------------------------------------
-
 func TestWriterRetryFrame(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
@@ -60,12 +56,12 @@ func TestWriterRetryMaxDurationNoOverflow(t *testing.T) {
 	}
 
 	r := NewReader(strings.NewReader(out))
-	if _, err := collectAllFrom(r); err != nil {
+	if _, err := collectMessages(r); err != nil {
 		t.Fatal(err)
 	}
 	d, ok := r.Retry()
-	if !ok || d <= 0 {
-		t.Errorf("round-trip Retry() = (%v, %v), want a positive clamped duration", d, ok)
+	if !ok || d != time.Duration(math.MaxInt64) {
+		t.Errorf("round-trip Retry() = (%v, %v), want the maximum duration", d, ok)
 	}
 }
 
@@ -91,14 +87,10 @@ func TestWriterResetIDFrame(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Reader getters
-// ---------------------------------------------------------------------------
-
 func TestReaderRetryGetter(t *testing.T) {
 	t.Run("unset before any retry", func(t *testing.T) {
 		r := NewReader(strings.NewReader("data: x\n\n"))
-		if _, err := collectAllFrom(r); err != nil {
+		if _, err := collectMessages(r); err != nil {
 			t.Fatal(err)
 		}
 		if d, ok := r.Retry(); ok {
@@ -109,7 +101,7 @@ func TestReaderRetryGetter(t *testing.T) {
 	// A standalone retry frame carries no event, so only the getter surfaces it.
 	t.Run("standalone retry frame at end of stream", func(t *testing.T) {
 		r := NewReader(strings.NewReader("data: x\n\nretry: 7000\n\n"))
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +118,7 @@ func TestReaderRetryGetter(t *testing.T) {
 func TestReaderLastEventIDGetter(t *testing.T) {
 	t.Run("reports last dispatched id", func(t *testing.T) {
 		r := NewReader(strings.NewReader("id: 5\ndata: x\n\n"))
-		if _, err := collectAllFrom(r); err != nil {
+		if _, err := collectMessages(r); err != nil {
 			t.Fatal(err)
 		}
 		if got := r.LastEventID(); got != "5" {
@@ -138,7 +130,7 @@ func TestReaderLastEventIDGetter(t *testing.T) {
 	// reconnection state (spec: last event ID string is set at dispatch).
 	t.Run("id in incomplete trailing event is ignored", func(t *testing.T) {
 		r := NewReader(strings.NewReader("id: 1\ndata: first\n\nid: 2\ndata: orphan"))
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +146,7 @@ func TestReaderLastEventIDGetter(t *testing.T) {
 	// dispatches no event.
 	t.Run("standalone id reset frame", func(t *testing.T) {
 		r := NewReader(strings.NewReader("id: 5\ndata: x\n\nid:\n\n"))
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,10 +159,6 @@ func TestReaderLastEventIDGetter(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// MaxEventBytes
-// ---------------------------------------------------------------------------
-
 func TestReaderMaxEventBytes(t *testing.T) {
 	for _, tc := range []struct{ input, data string }{
 		{"data: hello\n\n", "hello"},
@@ -180,7 +168,7 @@ func TestReaderMaxEventBytes(t *testing.T) {
 	} {
 		r := NewReader(strings.NewReader(tc.input))
 		r.MaxEventBytes = len(tc.data)
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil || len(msgs) != 1 || string(msgs[0].Data) != tc.data {
 			t.Errorf("at %d-byte limit: got %v, %v for %q", r.MaxEventBytes, msgs, err, tc.input)
 		}
@@ -190,7 +178,7 @@ func TestReaderMaxEventBytes(t *testing.T) {
 		r := NewReader(strings.NewReader("id: last\n\nid: pending\ndata: aaaa\ndata: bbbb\n\n"))
 		r.MaxEventBytes = len("aaaa\nbbbb") - 1
 		for range 2 {
-			msgs, err := collectAllFrom(r)
+			msgs, err := collectMessages(r)
 			if len(msgs) != 0 || !errors.Is(err, ErrEventTooLarge) {
 				t.Fatalf("got %v, %v; want only ErrEventTooLarge", msgs, err)
 			}
@@ -203,7 +191,7 @@ func TestReaderMaxEventBytes(t *testing.T) {
 	t.Run("within limit passes", func(t *testing.T) {
 		r := NewReader(strings.NewReader("data: aaaa\n\n"))
 		r.MaxEventBytes = 100
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +204,7 @@ func TestReaderMaxEventBytes(t *testing.T) {
 		big := strings.Repeat("data: x\n", 10000) + "\n"
 		r := NewReader(strings.NewReader(big))
 		r.MaxEventBytes = 0
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -226,10 +214,6 @@ func TestReaderMaxEventBytes(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Control-frame round trips
-// ---------------------------------------------------------------------------
-
 func TestControlFrameRoundTrip(t *testing.T) {
 	t.Run("Writer.Retry to Reader.Retry", func(t *testing.T) {
 		var buf bytes.Buffer
@@ -238,7 +222,7 @@ func TestControlFrameRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := NewReader(&buf)
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +244,7 @@ func TestControlFrameRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := NewReader(&buf)
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}

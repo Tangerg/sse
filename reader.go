@@ -12,16 +12,14 @@ import (
 
 const maxRetryMS = uint64(math.MaxInt64 / int64(time.Millisecond))
 
-// ErrEventTooLarge is yielded by [Reader.Messages] when a single event's
-// buffered data exceeds [Reader.MaxEventBytes]; ErrLineTooLong when a single
-// line exceeds [Reader.MaxLineBytes]. Both are matchable with [errors.Is].
 var (
+	// ErrEventTooLarge means the decoded payload exceeds [Reader.MaxEventBytes].
 	ErrEventTooLarge = errors.New("sse: event too large")
-	ErrLineTooLong   = errors.New("sse: line exceeds MaxLineBytes")
+	// ErrLineTooLong means a wire line exceeds [Reader.MaxLineBytes].
+	ErrLineTooLong = errors.New("sse: line exceeds MaxLineBytes")
 )
 
-// Reader parses an SSE event stream (§9.2.6), yielding one Message per
-// blank-line dispatch boundary.
+// Reader parses an SSE event stream and tracks its reconnection state.
 //
 // A Reader is not safe for concurrent use.
 type Reader struct {
@@ -43,9 +41,8 @@ type Reader struct {
 	data        bytes.Buffer
 }
 
-// NewReader returns a Reader that parses the SSE stream from r. It panics if r
-// is nil. No I/O happens during construction; the stream is read lazily on the
-// first call to Messages.
+// NewReader returns a Reader that parses r when iteration begins. It panics if
+// r is nil.
 func NewReader(r io.Reader) *Reader {
 	if r == nil {
 		panic("sse: reader cannot be nil")
@@ -53,11 +50,8 @@ func NewReader(r io.Reader) *Reader {
 	return &Reader{lines: newLineReader(r)}
 }
 
-// Retry reports the stream's current reconnection time and whether the stream
-// has set one. Because a retry field may arrive on its own (without an event)
-// and then the connection ends, callers should read this after Messages returns
-// to obtain the final reconnection hint. Retry is stream-level state and
-// persists across events (§9.2.6).
+// Retry reports the last valid reconnection delay and whether one has been
+// received. A completed retry line takes effect even when no event follows.
 func (r *Reader) Retry() (time.Duration, bool) {
 	if r.retry == nil {
 		return 0, false
@@ -65,9 +59,8 @@ func (r *Reader) Retry() (time.Duration, bool) {
 	return *r.retry, true
 }
 
-// LastEventID reports the last event ID string (§9.2.6): the id in effect at the
-// most recent dispatch, suitable for a Last-Event-ID header on reconnection. An
-// id in a trailing event that never dispatched does not affect it.
+// LastEventID reports the ID committed at the most recent blank line,
+// including an ID received in a standalone control frame.
 func (r *Reader) LastEventID() string {
 	return r.lastEventID
 }
@@ -101,19 +94,12 @@ func (r *Reader) read() (Message, error) {
 	return Message{}, r.err
 }
 
-// Messages returns an iterator over every event in the stream.
+// Messages yields complete events in order. Breaking the loop leaves the next
+// event available to a later iteration. Closing the underlying stream can
+// interrupt a blocked read.
 //
-// The iterator scans line by line: non-empty lines update the field buffers and
-// blank lines dispatch the accumulated event (§9.2.6). A blank line whose data
-// buffer is empty dispatches nothing and is skipped.
-//
-// The pair yielded on failure carries a zero Message and a non-nil error (an
-// I/O error, ErrLineTooLong, or ErrEventTooLarge); the iterator then stops. A
-// clean end of stream yields nothing.
-//
-// There is no context parameter: to interrupt a read that is blocked on a
-// stalled connection, close the underlying reader (e.g. resp.Body.Close());
-// to stop consuming, break out of the range loop. A later call resumes at the next event.
+// Clean EOF ends iteration. On failure, the iterator yields a zero Message and
+// the error, then stops. Later iterations report the same error.
 func (r *Reader) Messages() iter.Seq2[Message, error] {
 	return func(yield func(Message, error) bool) {
 		for {

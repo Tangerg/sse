@@ -4,26 +4,27 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/Tangerg/sse"
 )
 
-// serve starts an httptest.Server whose handler is built by calling setup with
-// an *sse.Writer. The server is closed automatically when the test ends.
-func serve(t *testing.T, setup func(w *sse.Writer)) *httptest.Server {
+func serveEvents(t *testing.T, write func(*sse.Writer) error) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		w := sse.NewHTTPWriter(rw)
-		setup(w)
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if err := write(sse.NewHTTPWriter(rw)); err != nil {
+			t.Errorf("write event stream: %v", err)
+		}
 	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
-// connect opens an SSE connection to srv and returns an *sse.Reader.
 func connect(t *testing.T, srv *httptest.Server) *sse.Reader {
 	t.Helper()
-	resp, err := http.Get(srv.URL)
+	resp, err := srv.Client().Get(srv.URL)
 	if err != nil {
 		t.Fatalf("GET %s: %v", srv.URL, err)
 	}
@@ -45,7 +46,6 @@ func cleanupResponse(t *testing.T, resp *http.Response) {
 	})
 }
 
-// collectAll reads every message from r until the stream ends.
 func collectAll(t *testing.T, r *sse.Reader) []sse.Message {
 	t.Helper()
 	var msgs []sse.Message
@@ -59,12 +59,9 @@ func collectAll(t *testing.T, r *sse.Reader) []sse.Message {
 }
 
 func TestE2E_SingleMessage(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {
-		if err := w.Write(sse.Message{ID: "1", Event: "greet", Data: []byte("hello")}); err != nil {
-			return
-		}
+	srv := serveEvents(t, func(w *sse.Writer) error {
+		return w.Write(sse.Message{ID: "1", Event: "greet", Data: []byte("hello")})
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -90,14 +87,14 @@ func TestE2E_MultipleMessages(t *testing.T) {
 		{Data: []byte("third")},
 	}
 
-	srv := serve(t, func(w *sse.Writer) {
+	srv := serveEvents(t, func(w *sse.Writer) error {
 		for _, msg := range want {
 			if err := w.Write(msg); err != nil {
-				return
+				return err
 			}
 		}
+		return nil
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -112,19 +109,16 @@ func TestE2E_MultipleMessages(t *testing.T) {
 }
 
 func TestE2E_AllFields(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {
+	srv := serveEvents(t, func(w *sse.Writer) error {
 		if err := w.Retry(2 * time.Second); err != nil {
-			return
+			return err
 		}
-		if err := w.Write(sse.Message{
+		return w.Write(sse.Message{
 			ID:    "42",
 			Event: "update",
 			Data:  []byte("payload"),
-		}); err != nil {
-			return
-		}
+		})
 	})
-	defer srv.Close()
 
 	r := connect(t, srv)
 	msgs := collectAll(t, r)
@@ -148,12 +142,9 @@ func TestE2E_AllFields(t *testing.T) {
 }
 
 func TestE2E_MultiLineData(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {
-		if err := w.Write(sse.Message{Data: []byte("line1\nline2\nline3")}); err != nil {
-			return
-		}
+	srv := serveEvents(t, func(w *sse.Writer) error {
+		return w.Write(sse.Message{Data: []byte("line1\nline2\nline3")})
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -166,15 +157,12 @@ func TestE2E_MultiLineData(t *testing.T) {
 }
 
 func TestE2E_HeartbeatComment(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {
+	srv := serveEvents(t, func(w *sse.Writer) error {
 		if err := w.Comment("heartbeat"); err != nil {
-			return
+			return err
 		}
-		if err := w.Write(sse.Message{Data: []byte("after heartbeat")}); err != nil {
-			return
-		}
+		return w.Write(sse.Message{Data: []byte("after heartbeat")})
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -187,15 +175,12 @@ func TestE2E_HeartbeatComment(t *testing.T) {
 }
 
 func TestE2E_EmptyMessageIDResetsReceiver(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {
+	srv := serveEvents(t, func(w *sse.Writer) error {
 		if err := w.Write(sse.Message{ID: "7", Data: []byte("first")}); err != nil {
-			return
+			return err
 		}
-		if err := w.Write(sse.Message{Data: []byte("second")}); err != nil {
-			return
-		}
+		return w.Write(sse.Message{Data: []byte("second")})
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -211,49 +196,56 @@ func TestE2E_EmptyMessageIDResetsReceiver(t *testing.T) {
 }
 
 func TestE2E_EarlyClientStop(t *testing.T) {
-	started := make(chan struct{})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		w := sse.NewHTTPWriter(rw)
-		close(started)
-		for {
-			if err := w.Write(sse.Message{Data: []byte("tick")}); err != nil {
-				return
+	for _, protocol := range []struct {
+		name  string
+		major int
+	}{{"HTTP1", 1}, {"HTTP2", 2}} {
+		t.Run(protocol.name, func(t *testing.T) {
+			const events = 3
+			next := make(chan struct{}, 1)
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+				if req.ProtoMajor != protocol.major {
+					t.Errorf("negotiated %s", req.Proto)
+				}
+				w := sse.NewHTTPWriter(rw)
+				for range events {
+					if err := w.Write(sse.Message{Data: []byte("tick")}); err != nil {
+						t.Errorf("write event: %v", err)
+						return
+					}
+					// The next write must not flush a preceding event for us.
+					select {
+					case <-next:
+					case <-req.Context().Done():
+						return
+					}
+				}
+			}))
+			if protocol.major == 2 {
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+			} else {
+				srv.Start()
 			}
-		}
-	}))
-	defer srv.Close()
+			t.Cleanup(srv.Close)
+			srv.Client().Timeout = 5 * time.Second
 
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			t.Errorf("close response body: %v", err)
-		}
-	}()
-
-	<-started
-
-	r, err := sse.NewHTTPReader(resp)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	count := 0
-	for _, err := range r.Messages() {
-		if err != nil {
-			t.Fatal(err)
-		}
-		count++
-		if count == 3 {
-			break
-		}
-	}
-
-	if count != 3 {
-		t.Errorf("got %d messages before stop, want 3", count)
+			r := connect(t, srv)
+			count := 0
+			for msg, err := range r.Messages() {
+				if err != nil || string(msg.Data) != "tick" {
+					t.Fatalf("event %d = %q, %v", count, msg.Data, err)
+				}
+				count++
+				if count == events {
+					break
+				}
+				next <- struct{}{}
+			}
+			if count != events {
+				t.Fatalf("received %d events, want %d", count, events)
+			}
+		})
 	}
 }
 
@@ -270,22 +262,22 @@ func TestE2E_JSONData(t *testing.T) {
 		{OrderID: "ord_3", Status: "delivered", Total: 99.90},
 	}
 
-	srv := serve(t, func(w *sse.Writer) {
+	srv := serveEvents(t, func(w *sse.Writer) error {
 		for i, evt := range want {
 			data, err := json.Marshal(evt)
 			if err != nil {
-				return
+				return err
 			}
 			if err := w.Write(sse.Message{
-				ID:    string(rune('1' + i)),
+				ID:    strconv.Itoa(i + 1),
 				Event: "order.updated",
 				Data:  data,
 			}); err != nil {
-				return
+				return err
 			}
 		}
+		return nil
 	})
-	defer srv.Close()
 
 	msgs := collectAll(t, connect(t, srv))
 
@@ -308,10 +300,9 @@ func TestE2E_JSONData(t *testing.T) {
 }
 
 func TestE2E_ResponseHeaders(t *testing.T) {
-	srv := serve(t, func(w *sse.Writer) {})
-	defer srv.Close()
+	srv := serveEvents(t, func(*sse.Writer) error { return nil })
 
-	resp, err := http.Get(srv.URL)
+	resp, err := srv.Client().Get(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

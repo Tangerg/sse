@@ -32,7 +32,8 @@ func NewWriter(dst io.Writer) *Writer {
 
 // Write emits one dispatchable event with msg's effective ID, type and data.
 // An empty ID clears the receiver's last event ID. An empty Data still emits
-// one data field. Invalid fields are rejected before writing to the stream.
+// one data field. A valid frame is sent in one underlying write. Invalid
+// fields are rejected before writing to the stream.
 func (w *Writer) Write(msg Message) error {
 	return w.writeFrame(func(f *frame) error {
 		if err := msg.validate(); err != nil {
@@ -48,8 +49,8 @@ func (w *Writer) Write(msg Message) error {
 	})
 }
 
-// Retry sets the reconnection delay without dispatching an event. Nonnegative
-// delays are rounded up to the next whole millisecond.
+// Retry sets the reconnection delay without dispatching an event. It rounds
+// fractional milliseconds up and returns an error for a negative delay.
 func (w *Writer) Retry(delay time.Duration) error {
 	return w.writeFrame(func(f *frame) error {
 		if delay < 0 {
@@ -85,8 +86,8 @@ func (w *Writer) Comment(comment string) error {
 	})
 }
 
-// Encoders validate before appending. WriteTo drains a complete frame with a
-// single write and detects short writes before the HTTP flush can publish them.
+// Encoders validate before appending. WriteTo drains the frame in one write
+// and detects short writes, so only a complete write triggers a flush.
 func (w *Writer) writeFrame(encode func(*frame) error) error {
 	if w.err != nil {
 		return w.err

@@ -47,7 +47,7 @@ func TestReaderPreservesTransportError(t *testing.T) {
 				}
 				return n, err
 			}))
-			msgs, err := collectAllFrom(r)
+			msgs, err := collectMessages(r)
 			if !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("error = %v, want unexpected EOF", err)
 			}
@@ -73,7 +73,7 @@ func TestReaderLineLimitBetweenEvents(t *testing.T) {
 		break
 	}
 	r.MaxLineBytes = len("data:longer")
-	msgs, err := collectAllFrom(r)
+	msgs, err := collectMessages(r)
 	if err != nil || len(msgs) != 1 || string(msgs[0].Data) != "longer" {
 		t.Fatalf("after raising limit: got %v, %v", msgs, err)
 	}
@@ -81,7 +81,7 @@ func TestReaderLineLimitBetweenEvents(t *testing.T) {
 
 func TestReaderMessagesOwnTheirData(t *testing.T) {
 	r := NewReader(strings.NewReader("data: first\n\ndata: later\n\n"))
-	msgs, err := collectAllFrom(r)
+	msgs, err := collectMessages(r)
 	if err != nil || len(msgs) != 2 {
 		t.Fatalf("got %v, %v", msgs, err)
 	}
@@ -91,8 +91,16 @@ func TestReaderMessagesOwnTheirData(t *testing.T) {
 	}
 }
 
-func collectMessages(input string) ([]Message, error) {
-	return collectAllFrom(NewReader(strings.NewReader(input)))
+func requireMessages(t *testing.T, input string, count int) []Message {
+	t.Helper()
+	msgs, err := collectMessages(NewReader(strings.NewReader(input)))
+	if err != nil {
+		t.Fatalf("reading %q: %v", input, err)
+	}
+	if len(msgs) != count {
+		t.Fatalf("reading %q yielded %d messages, want %d: %v", input, len(msgs), count, msgs)
+	}
+	return msgs
 }
 
 func TestDecodeUTF8(t *testing.T) {
@@ -178,7 +186,7 @@ func TestReaderMaxLineBytes(t *testing.T) {
 			data := strings.Repeat("x", max-len("data: "))
 			r := NewReader(strings.NewReader("data: " + data + ending + ending))
 			r.MaxLineBytes = max
-			msgs, err := collectAllFrom(r)
+			msgs, err := collectMessages(r)
 			if err != nil {
 				t.Fatalf("line at exact limit: %v", err)
 			}
@@ -193,7 +201,7 @@ func TestReaderMaxLineBytes(t *testing.T) {
 		data := strings.Repeat("x", max-len("data: ")+1)
 		r := NewReader(strings.NewReader("data: " + data + "\n\n"))
 		r.MaxLineBytes = max
-		if _, err := collectAllFrom(r); !errors.Is(err, ErrLineTooLong) {
+		if _, err := collectMessages(r); !errors.Is(err, ErrLineTooLong) {
 			t.Fatalf("error = %v, want ErrLineTooLong", err)
 		}
 	})
@@ -230,7 +238,7 @@ func TestReaderMaxLineBytes(t *testing.T) {
 	t.Run("zero falls back to default", func(t *testing.T) {
 		r := NewReader(strings.NewReader("data: hello\n\n"))
 		r.MaxLineBytes = 0
-		msgs, err := collectAllFrom(r)
+		msgs, err := collectMessages(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +248,7 @@ func TestReaderMaxLineBytes(t *testing.T) {
 	})
 }
 
-func collectAllFrom(r *Reader) ([]Message, error) {
+func collectMessages(r *Reader) ([]Message, error) {
 	var msgs []Message
 	for msg, err := range r.Messages() {
 		if err != nil {
@@ -254,7 +262,7 @@ func collectAllFrom(r *Reader) ([]Message, error) {
 func TestReaderMessagesCalledTwice(t *testing.T) {
 	r := NewReader(strings.NewReader("id: 1\ndata: hello\n\n"))
 
-	first, err := collectAllFrom(r)
+	first, err := collectMessages(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +270,7 @@ func TestReaderMessagesCalledTwice(t *testing.T) {
 		t.Fatalf("first call: got %d messages, want 1", len(first))
 	}
 
-	second, err := collectAllFrom(r)
+	second, err := collectMessages(r)
 	if err != nil {
 		t.Fatalf("second call: unexpected error: %v", err)
 	}
@@ -307,7 +315,7 @@ func TestReaderReadPrimitiveSharesPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msgs, err := collectAllFrom(r)
+	msgs, err := collectMessages(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,48 +326,42 @@ func TestReaderReadPrimitiveSharesPosition(t *testing.T) {
 
 func TestReaderMessages(t *testing.T) {
 	t.Run("basic data field", func(t *testing.T) {
-		msgs, err := collectMessages("data: hello\n\n")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
+		msgs := requireMessages(t, "data: hello\n\n", 1)
+		if string(msgs[0].Data) != "hello" {
 			t.Fatalf("got %v, want one message with data=hello", msgs)
 		}
 	})
 
 	t.Run("default event type is message", func(t *testing.T) {
-		msgs, _ := collectMessages("data: hello\n\n")
+		msgs := requireMessages(t, "data: hello\n\n", 1)
 		if msgs[0].Event != defaultEvent {
 			t.Errorf("event = %q, want %q", msgs[0].Event, defaultEvent)
 		}
 	})
 
 	t.Run("named event field", func(t *testing.T) {
-		msgs, _ := collectMessages("event: update\ndata: hello\n\n")
+		msgs := requireMessages(t, "event: update\ndata: hello\n\n", 1)
 		if msgs[0].Event != "update" {
 			t.Errorf("event = %q, want %q", msgs[0].Event, "update")
 		}
 	})
 
 	t.Run("id field", func(t *testing.T) {
-		msgs, _ := collectMessages("id: 42\ndata: hello\n\n")
+		msgs := requireMessages(t, "id: 42\ndata: hello\n\n", 1)
 		if msgs[0].ID != "42" {
 			t.Errorf("id = %q, want %q", msgs[0].ID, "42")
 		}
 	})
 
 	t.Run("id persists across events", func(t *testing.T) {
-		msgs, _ := collectMessages("id: 1\ndata: first\n\ndata: second\n\n")
-		if len(msgs) != 2 {
-			t.Fatalf("got %d messages, want 2", len(msgs))
-		}
+		msgs := requireMessages(t, "id: 1\ndata: first\n\ndata: second\n\n", 2)
 		if msgs[1].ID != "1" {
 			t.Errorf("second event id = %q, want %q", msgs[1].ID, "1")
 		}
 	})
 
 	t.Run("id containing null is ignored", func(t *testing.T) {
-		msgs, _ := collectMessages("id: bad\x00id\ndata: hello\n\n")
+		msgs := requireMessages(t, "id: bad\x00id\ndata: hello\n\n", 1)
 		if msgs[0].ID != "" {
 			t.Errorf("id = %q, want empty (null-containing id must be ignored)", msgs[0].ID)
 		}
@@ -367,7 +369,7 @@ func TestReaderMessages(t *testing.T) {
 
 	t.Run("retry field parsed as milliseconds", func(t *testing.T) {
 		r := NewReader(strings.NewReader("retry: 3000\ndata: hello\n\n"))
-		if _, err := collectAllFrom(r); err != nil {
+		if _, err := collectMessages(r); err != nil {
 			t.Fatal(err)
 		}
 		if retry, ok := r.Retry(); !ok || retry != 3*time.Second {
@@ -377,7 +379,7 @@ func TestReaderMessages(t *testing.T) {
 
 	t.Run("retry with non-digit characters is ignored", func(t *testing.T) {
 		r := NewReader(strings.NewReader("retry: 3s\ndata: hello\n\n"))
-		if _, err := collectAllFrom(r); err != nil {
+		if _, err := collectMessages(r); err != nil {
 			t.Fatal(err)
 		}
 		if retry, ok := r.Retry(); ok {
@@ -389,7 +391,7 @@ func TestReaderMessages(t *testing.T) {
 		// A value far beyond int64 nanoseconds must not become negative.
 		huge := strings.Repeat("9", 25)
 		r := NewReader(strings.NewReader("retry: " + huge + "\ndata: hello\n\n"))
-		if _, err := collectAllFrom(r); err != nil {
+		if _, err := collectMessages(r); err != nil {
 			t.Fatal(err)
 		}
 		if retry, ok := r.Retry(); !ok || retry != time.Duration(math.MaxInt64) {
@@ -409,7 +411,7 @@ func TestReaderMessages(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				r := NewReader(strings.NewReader("retry: " + strconv.FormatUint(tt.ms, 10) + "\n"))
-				if _, err := collectAllFrom(r); err != nil {
+				if _, err := collectMessages(r); err != nil {
 					t.Fatal(err)
 				}
 				if got, ok := r.Retry(); !ok || got != tt.want {
@@ -420,59 +422,50 @@ func TestReaderMessages(t *testing.T) {
 	})
 
 	t.Run("comment lines are ignored", func(t *testing.T) {
-		msgs, _ := collectMessages(": this is a comment\ndata: hello\n\n")
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
+		msgs := requireMessages(t, ": this is a comment\ndata: hello\n\n", 1)
+		if string(msgs[0].Data) != "hello" {
 			t.Errorf("got %v, want one message with data=hello", msgs)
 		}
 	})
 
 	t.Run("empty data buffer suppresses dispatch", func(t *testing.T) {
-		msgs, _ := collectMessages("event: ping\n\n")
-		if len(msgs) != 0 {
-			t.Errorf("got %d messages, want 0 (no data field)", len(msgs))
-		}
+		requireMessages(t, "event: ping\n\n", 0)
 	})
 
 	t.Run("incomplete event at EOF is discarded", func(t *testing.T) {
-		msgs, _ := collectMessages("data: hello")
-		if len(msgs) != 0 {
-			t.Errorf("got %d messages, want 0 (no trailing blank line)", len(msgs))
-		}
+		requireMessages(t, "data: hello", 0)
 	})
 
 	t.Run("multi-line data joined with newlines", func(t *testing.T) {
-		msgs, _ := collectMessages("data: line1\ndata: line2\ndata: line3\n\n")
+		msgs := requireMessages(t, "data: line1\ndata: line2\ndata: line3\n\n", 1)
 		if want := "line1\nline2\nline3"; string(msgs[0].Data) != want {
 			t.Errorf("data = %q, want %q", msgs[0].Data, want)
 		}
 	})
 
 	t.Run("BOM at start of stream is stripped", func(t *testing.T) {
-		msgs, _ := collectMessages("\uFEFFdata: hello\n\n")
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
+		msgs := requireMessages(t, "\uFEFFdata: hello\n\n", 1)
+		if string(msgs[0].Data) != "hello" {
 			t.Errorf("got %v, want one message with data=hello", msgs)
 		}
 	})
 
 	t.Run("CRLF line endings accepted", func(t *testing.T) {
-		msgs, _ := collectMessages("data: hello\r\n\r\n")
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
+		msgs := requireMessages(t, "data: hello\r\n\r\n", 1)
+		if string(msgs[0].Data) != "hello" {
 			t.Errorf("got %v, want one message with data=hello", msgs)
 		}
 	})
 
 	t.Run("CR-only line endings accepted", func(t *testing.T) {
-		msgs, _ := collectMessages("data: hello\r\r")
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
+		msgs := requireMessages(t, "data: hello\r\r", 1)
+		if string(msgs[0].Data) != "hello" {
 			t.Errorf("got %v, want one message with data=hello", msgs)
 		}
 	})
 
 	t.Run("multiple sequential events", func(t *testing.T) {
-		msgs, _ := collectMessages("data: a\n\ndata: b\n\ndata: c\n\n")
-		if len(msgs) != 3 {
-			t.Fatalf("got %d messages, want 3", len(msgs))
-		}
+		msgs := requireMessages(t, "data: a\n\ndata: b\n\ndata: c\n\n", 3)
 		for i, want := range []string{"a", "b", "c"} {
 			if string(msgs[i].Data) != want {
 				t.Errorf("msgs[%d].Data = %q, want %q", i, msgs[i].Data, want)

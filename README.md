@@ -108,9 +108,7 @@ sr, err := sse.NewHTTPReader(resp)
 if err != nil { ... }
 
 for msg, err := range sr.Messages() {
-    if err != nil {
-        log.Fatal(err)
-    }
+    if err != nil { return err }
     fmt.Printf("event=%s data=%s\n", msg.Event, msg.Data)
 }
 ```

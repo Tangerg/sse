@@ -58,7 +58,7 @@ func TestWriterStopsAfterPartialFrame(t *testing.T) {
 			if calls != 1 {
 				t.Errorf("destination received %d writes, want 1", calls)
 			}
-			msgs, err := collectAllFrom(NewReader(&wire))
+			msgs, err := collectMessages(NewReader(&wire))
 			if err != nil || len(msgs) != 0 {
 				t.Errorf("incomplete frame dispatched: %v, %v", msgs, err)
 			}
@@ -98,7 +98,7 @@ func TestForwardedMessagesPreserveLastEventID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	msgs, err := collectAllFrom(NewReader(&wire))
+	msgs, err := collectMessages(NewReader(&wire))
 	if err != nil || len(msgs) != 3 {
 		t.Fatalf("forwarded messages = %v, %v", msgs, err)
 	}
@@ -339,13 +339,7 @@ func TestRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			msgs, err := collectMessages(buf.String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(msgs) != 1 {
-				t.Fatalf("got %d messages, want 1", len(msgs))
-			}
+			msgs := requireMessages(t, buf.String(), 1)
 
 			got := msgs[0]
 			if string(got.Data) != string(tt.msg.Data) {

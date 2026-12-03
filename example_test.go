@@ -3,7 +3,9 @@ package sse_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"time"
 
@@ -99,38 +101,50 @@ func ExampleReader_Retry() {
 	// Output: last id = "7", retry = 5s (set: true)
 }
 
-// ExampleNewHTTPWriter shows an SSE endpoint. NewHTTPWriter sets the response
-// headers and flushes each frame to the client immediately.
 func ExampleNewHTTPWriter() {
-	handler := func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := sse.NewHTTPWriter(w)
-		if err := sw.Write(sse.Message{Event: "update", Data: []byte("hello")}); err != nil {
-			return // client disconnected
+		if err := sw.Write(sse.Message{ID: "1", Event: "update", Data: []byte("hello")}); err != nil {
+			fmt.Println(err)
 		}
-		_ = sw.Comment("keep-alive") // periodic heartbeat
-	}
+	})
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /events", handler)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
+	fmt.Println(rec.Header().Get("Content-Type"))
+	fmt.Printf("%q\n", rec.Body.String())
+	// Output:
+	// text/event-stream; charset=utf-8
+	// "id: 1\nevent: update\ndata: hello\n\n"
 }
 
-// ExampleNewHTTPReader consumes an SSE response. NewHTTPReader validates that
-// the response is 200 OK with a text/event-stream media type.
 func ExampleNewHTTPReader() {
-	resp, err := http.Get("https://example.com/events")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, "data: hello\n\n"); err != nil {
+			fmt.Println(err)
+		}
+	}))
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL)
 	if err != nil {
+		fmt.Println(err)
 		return
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	r, err := sse.NewHTTPReader(resp)
 	if err != nil {
+		fmt.Println(err)
 		return
 	}
 	for msg, err := range r.Messages() {
 		if err != nil {
-			break
+			fmt.Println(err)
+			return
 		}
 		fmt.Printf("%s: %s\n", msg.Event, msg.Data)
 	}
+	// Output: message: hello
 }
