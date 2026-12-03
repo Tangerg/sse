@@ -96,8 +96,9 @@ return sw.ResetID()
 
 ### HTTP client
 
-`NewHTTPReader` validates the 200 response status and response media type (with
-`mime.ParseMediaType`) before parsing:
+`NewHTTPReader` requires HTTP 200 and checks the last supplied `Content-Type`
+header for the media type `text/event-stream`. Parameters, including `charset`,
+do not affect UTF-8 decoding.
 
 ```go
 resp, err := http.Get("https://example.com/events")

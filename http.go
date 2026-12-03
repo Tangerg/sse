@@ -3,8 +3,9 @@ package sse
 import (
 	"errors"
 	"fmt"
-	"mime"
 	"net/http"
+	"net/textproto"
+	"strings"
 )
 
 const (
@@ -25,16 +26,18 @@ func NewHTTPReader(resp *http.Response) (*Reader, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("sse: HTTP status must be 200 OK, got %d", resp.StatusCode)
 	}
-	ct := resp.Header.Get(contentTypeHeader)
-	if ct == "" {
+	values := resp.Header.Values(contentTypeHeader)
+	if len(values) == 0 {
 		return nil, errors.New("sse: missing Content-Type header")
 	}
-	mediaType, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return nil, fmt.Errorf("sse: invalid Content-Type %q: %w", ct, err)
-	}
-	if mediaType != eventStreamMediaType {
-		return nil, fmt.Errorf("sse: Content-Type must be %s, got %q", eventStreamMediaType, mediaType)
+	// MIME Sniffing uses the last supplied header. Only its essence matters
+	// for SSE because the body is always decoded as UTF-8.
+	contentType := values[len(values)-1]
+	essence, _, _ := strings.Cut(contentType, ";")
+	essence = textproto.TrimString(essence)
+	// The length check excludes non-ASCII letters that EqualFold equates to ASCII.
+	if len(essence) != len(eventStreamMediaType) || !strings.EqualFold(essence, eventStreamMediaType) {
+		return nil, fmt.Errorf("sse: Content-Type must be %s, got %q", eventStreamMediaType, contentType)
 	}
 	return NewReader(resp.Body), nil
 }

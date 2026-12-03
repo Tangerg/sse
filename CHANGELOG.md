@@ -15,6 +15,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `NewHTTPReader` checks the media type of the last supplied `Content-Type`
+  header using ASCII case-insensitive matching. MIME parameters do not affect
+  event-stream recognition or UTF-8 decoding.
 - A partial write, short write, or HTTP flush error ends the writer's stream.
   Later calls return the same error. Validation failures leave the writer usable.
 - Complete CR-terminated events arrive immediately on an open stream. A

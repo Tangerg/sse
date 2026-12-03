@@ -9,14 +9,12 @@ import (
 	"testing"
 )
 
-// newResp builds a minimal *http.Response with the given Content-Type and a
-// non-nil empty body.
-func newResp(contentType string) *http.Response {
-	h := http.Header{}
-	if contentType != "" {
-		h.Set("Content-Type", contentType)
+func newResp(contentTypes ...string) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": contentTypes},
+		Body:       io.NopCloser(strings.NewReader("data: café\xff\n\n")),
 	}
-	return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(""))}
 }
 
 func TestNewHTTPReader(t *testing.T) {
@@ -40,64 +38,45 @@ func TestNewHTTPReader(t *testing.T) {
 			t.Error("expected error for status 204, got nil")
 		}
 	})
+}
 
-	t.Run("missing Content-Type", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("")); err == nil {
-			t.Error("expected error, got nil")
-		}
-	})
-
-	t.Run("wrong Content-Type", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("application/json")); err == nil {
-			t.Error("expected error, got nil")
-		}
-	})
-
-	// A raw prefix match would wrongly accept this; mime.ParseMediaType does not.
-	t.Run("similar-prefix Content-Type rejected", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-streaming")); err == nil {
-			t.Error("expected error for text/event-streaming, got nil")
-		}
-	})
-
-	t.Run("malformed Content-Type rejected", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-stream; charset")); err == nil {
-			t.Error("expected error for malformed media parameter, got nil")
-		}
-	})
-
-	t.Run("valid text/event-stream", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-stream")); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	t.Run("charset parameter accepted", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-stream; charset=utf-8")); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	// EventSource always decodes the body as UTF-8; a charset label does not
-	// select another decoder (mirrors WPT format-utf-8.any.js).
-	t.Run("non-UTF-8 charset label is ignored", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-stream; charset=windows-1252")); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	t.Run("trailing semicolon accepted", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("text/event-stream;")); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	// Media types are case-insensitive per RFC 2045.
-	t.Run("mixed case accepted", func(t *testing.T) {
-		if _, err := NewHTTPReader(newResp("Text/Event-Stream")); err != nil {
-			t.Fatal(err)
-		}
-	})
+func TestHTTPReaderContentType(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		contentTypes []string
+		accepted     bool
+	}{
+		{"missing", nil, false},
+		{"wrong type", []string{"application/json"}, false},
+		{"similar prefix", []string{"text/event-streaming"}, false},
+		{"embedded space", []string{"text/ event-stream"}, false},
+		{"non-HTTP whitespace", []string{"\u00a0text/event-stream"}, false},
+		{"non-ASCII letter", []string{"text/event-ſtream"}, false},
+		{"SSE", []string{"text/event-stream"}, true},
+		{"mixed case and HTTP whitespace", []string{" \tText/Event-Stream \t"}, true},
+		{"trailing semicolon", []string{"text/event-stream;"}, true},
+		{"UTF-8 charset", []string{"text/event-stream; charset=utf-8"}, true},
+		{"other charset", []string{"text/event-stream; charset=windows-1252"}, true},
+		{"incomplete parameter", []string{"text/event-stream; charset"}, true},
+		{"repeated parameter", []string{"text/event-stream; charset=a; charset=b"}, true},
+		{"last header is SSE", []string{"text/plain", "text/event-stream"}, true},
+		{"last header is plain text", []string{"text/event-stream", "text/plain"}, false},
+		{"last header is invalid", []string{"text/event-stream", "invalid"}, false},
+		{"comma in subtype", []string{"text/plain, text/event-stream"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := NewHTTPReader(newResp(tc.contentTypes...))
+			if (err == nil) != tc.accepted {
+				t.Fatalf("Content-Type %q: got error %v, want accepted=%t", tc.contentTypes, err, tc.accepted)
+			}
+			if tc.accepted {
+				msgs, err := collectMessages(r)
+				if err != nil || len(msgs) != 1 || string(msgs[0].Data) != "café�" {
+					t.Errorf("decoded messages = %q, %v", msgs, err)
+				}
+			}
+		})
+	}
 }
 
 func TestHTTPWriterHeaders(t *testing.T) {
