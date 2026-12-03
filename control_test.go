@@ -46,7 +46,7 @@ func TestWriterRetryNegativeError(t *testing.T) {
 	}
 }
 
-// A duration near math.MaxInt64 must not overflow ceilMillis into a negative
+// A duration near math.MaxInt64 must not overflow into a negative
 // retry, and must round-trip to a positive (clamped) value.
 func TestWriterRetryMaxDurationNoOverflow(t *testing.T) {
 	var buf bytes.Buffer

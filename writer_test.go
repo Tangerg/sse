@@ -22,6 +22,93 @@ func (shortWriter) Write(p []byte) (int, error) {
 	return len(p) - 1, nil
 }
 
+type writeFunc func([]byte) (int, error)
+
+func (f writeFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestWriterStopsAfterPartialFrame(t *testing.T) {
+	writeErr := errors.New("connection interrupted")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"partial write", writeErr, writeErr},
+		{"short write", nil, io.ErrShortWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire bytes.Buffer
+			calls := 0
+			w := NewWriter(writeFunc(func(p []byte) (int, error) {
+				calls++
+				if calls == 1 {
+					n, _ := wire.Write(p[:len(p)-1])
+					return n, tc.err
+				}
+				return wire.Write(p)
+			}))
+			if err := w.Write(Message{Data: []byte("first")}); !errors.Is(err, tc.want) {
+				t.Fatalf("partial write returned %v, want %v", err, tc.want)
+			}
+			for _, err := range []error{w.Comment("ping"), w.Retry(0), w.ResetID(), w.Write(Message{})} {
+				if !errors.Is(err, tc.want) {
+					t.Errorf("operation on failed stream returned %v, want %v", err, tc.want)
+				}
+			}
+			if calls != 1 {
+				t.Errorf("destination received %d writes, want 1", calls)
+			}
+			msgs, err := collectAllFrom(NewReader(&wire))
+			if err != nil || len(msgs) != 0 {
+				t.Errorf("incomplete frame dispatched: %v, %v", msgs, err)
+			}
+		})
+	}
+}
+
+func TestWriterCanContinueAfterInvalidInput(t *testing.T) {
+	var wire bytes.Buffer
+	w := NewWriter(&wire)
+	for _, err := range []error{
+		w.Write(Message{ID: "first", Data: []byte{0xff}}),
+		w.Comment("\xff"),
+		w.Retry(-1),
+	} {
+		if err == nil {
+			t.Fatal("invalid input accepted")
+		}
+	}
+	if err := w.Write(Message{ID: "next", Data: []byte("ok")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := wire.String(); got != "id: next\ndata: ok\n\n" {
+		t.Errorf("wire = %q", got)
+	}
+}
+
+func TestForwardedMessagesPreserveLastEventID(t *testing.T) {
+	in := NewReader(strings.NewReader("id: 7\ndata: first\n\ndata: inherited\n\nid:\n\ndata: reset\n\n"))
+	var wire bytes.Buffer
+	out := NewWriter(&wire)
+	for msg, err := range in.Messages() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := out.Write(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msgs, err := collectAllFrom(NewReader(&wire))
+	if err != nil || len(msgs) != 3 {
+		t.Fatalf("forwarded messages = %v, %v", msgs, err)
+	}
+	for i, want := range []string{"7", "7", ""} {
+		if msgs[i].ID != want {
+			t.Errorf("forwarded message %d: ID = %q, want %q", i, msgs[i].ID, want)
+		}
+	}
+}
+
 func TestNewWriter(t *testing.T) {
 	t.Run("nil writer panics", func(t *testing.T) {
 		defer func() {
@@ -86,9 +173,9 @@ func TestWriterWrite(t *testing.T) {
 		}
 	})
 
-	t.Run("empty id field omitted", func(t *testing.T) {
-		if got := writeMessage(t, Message{Data: []byte("hello")}); strings.Contains(got, "id:") {
-			t.Errorf("empty id should be omitted, got %q", got)
+	t.Run("empty ID resets the receiver", func(t *testing.T) {
+		if got := writeMessage(t, Message{Data: []byte("hello")}); !strings.HasPrefix(got, "id:\n") {
+			t.Errorf("missing ID reset in %q", got)
 		}
 	})
 
@@ -264,7 +351,7 @@ func TestRoundTrip(t *testing.T) {
 			if string(got.Data) != string(tt.msg.Data) {
 				t.Errorf("data = %q, want %q", got.Data, tt.msg.Data)
 			}
-			if tt.msg.ID != "" && got.ID != tt.msg.ID {
+			if got.ID != tt.msg.ID {
 				t.Errorf("id = %q, want %q", got.ID, tt.msg.ID)
 			}
 			wantEvent := tt.msg.Event

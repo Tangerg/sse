@@ -186,12 +186,12 @@ func TestE2E_HeartbeatComment(t *testing.T) {
 	}
 }
 
-func TestE2E_IDPersistsAcrossEvents(t *testing.T) {
+func TestE2E_EmptyMessageIDResetsReceiver(t *testing.T) {
 	srv := serve(t, func(w *sse.Writer) {
 		if err := w.Write(sse.Message{ID: "7", Data: []byte("first")}); err != nil {
 			return
 		}
-		if err := w.Write(sse.Message{Data: []byte("second")}); err != nil { // no id field
+		if err := w.Write(sse.Message{Data: []byte("second")}); err != nil {
 			return
 		}
 	})
@@ -205,8 +205,8 @@ func TestE2E_IDPersistsAcrossEvents(t *testing.T) {
 	if msgs[0].ID != "7" {
 		t.Errorf("msgs[0].ID = %q, want %q", msgs[0].ID, "7")
 	}
-	if msgs[1].ID != "7" {
-		t.Errorf("msgs[1].ID = %q, want %q (id must persist from previous event)", msgs[1].ID, "7")
+	if msgs[1].ID != "" {
+		t.Errorf("msgs[1].ID = %q, want an empty ID", msgs[1].ID)
 	}
 }
 

@@ -1,66 +1,20 @@
-// Package sse reads and writes Server-Sent Events (SSE) streams as defined by
-// the WHATWG HTML Living Standard §9.2.
-// https://html.spec.whatwg.org/multipage/server-sent-events.html
+// Package sse reads and writes Server-Sent Events as defined by the
+// [WHATWG HTML Living Standard].
 //
-// The package covers the core parsing and serialisation rules of §9.2: BOM
-// stripping, all three line endings (LF, CR, CRLF), the four fields (data,
-// event, id, retry), the single-leading-space rule, id/retry validation, and
-// blank-line dispatch. Malformed UTF-8 is decoded with U+FFFD replacement per
-// the Encoding Standard. The package does not implement the full HTML
-// EventSource client (connection establishment, automatic reconnection, or
-// request retries), which remains the caller's responsibility.
+// Use [NewReader] with an io.Reader or [NewHTTPReader] with an HTTP response.
+// Range over [Reader.Messages] to receive complete events. Each message owns
+// its payload. Breaking the loop leaves the next event available to a later
+// iteration. Closing the underlying stream interrupts a blocked read.
 //
-// # Reading
+// [Reader.LastEventID] and [Reader.Retry] expose the state needed to reconnect.
+// An ID takes effect at the next blank line. A valid retry field takes effect
+// as soon as its line is read. The caller controls connection lifetime and
+// reconnection.
 //
-// A [Reader] yields one [Message] per event. [Reader.Messages] returns a
-// range-over-func iterator; a clean end of stream ends the loop without an
-// error.
+// [Writer.Write] sends one event with its effective ID. [Writer.Comment],
+// [Writer.Retry], and [Writer.ResetID] send heartbeats or change reconnection
+// state without dispatching an event. [NewHTTPWriter] flushes each complete
+// frame. A transport failure ends that writer's stream.
 //
-//	resp, _ := http.Get(url)
-//	defer resp.Body.Close()
-//
-//	r, err := sse.NewHTTPReader(resp)
-//	if err != nil { ... }
-//	for msg, err := range r.Messages() {
-//	    if err != nil { ... }
-//	    fmt.Println(msg.Event, string(msg.Data))
-//	}
-//
-// [NewHTTPReader] validates the response's 200 status and media type; for any
-// other source use [NewReader]. There is no context parameter: to interrupt a
-// read blocked on a stalled connection, close the underlying reader; to stop
-// early, break the loop. When a single data field may exceed 64 KiB (e.g. a
-// large JSON payload), raise [Reader.MaxLineBytes]. For untrusted input, set
-// [Reader.MaxEventBytes] to bound the decoded payload size.
-//
-// After the loop ends, [Reader.LastEventID] and [Reader.Retry] report the
-// reconnection state needed to reconnect — including values from standalone
-// "id:" or "retry:" frames that dispatched no event.
-//
-// # Writing
-//
-// A [Writer] serialises events. [NewHTTPWriter] sets the SSE response headers
-// and flushes each frame to the client:
-//
-//	func handler(w http.ResponseWriter, r *http.Request) {
-//	    sw := sse.NewHTTPWriter(w)
-//	    sw.Write(sse.Message{Event: "update", Data: []byte("hello")})
-//	    sw.Comment("keep-alive") // heartbeat (§9.2.7)
-//	}
-//
-// Every [Writer.Write] call emits a dispatchable event, including a "data:"
-// line even when Data is empty, so an event carrying only a type is
-// expressible. All fields must be valid UTF-8. An ID containing CR, LF, or NUL,
-// or an event type containing CR or LF, is rejected with an error rather than
-// silently altered. For non-HTTP destinations use [NewWriter].
-//
-// [Writer.Retry] and [Writer.ResetID] emit standalone control frames — a new
-// reconnection time or a reset of the last event ID — without dispatching an
-// event.
-//
-// # Retry
-//
-// Per §9.2.6 the retry (reconnection) time is stream-level state, not a
-// per-event field. [Reader.Retry] reports the current value and [Writer.Retry]
-// changes it without dispatching an event.
+// [WHATWG HTML Living Standard]: https://html.spec.whatwg.org/multipage/server-sent-events.html
 package sse

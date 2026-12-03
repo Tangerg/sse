@@ -131,11 +131,11 @@ func (r *Reader) Messages() iter.Seq2[Message, error] {
 }
 
 func (r *Reader) applyField(msg *Message, line []byte) error {
-	field, value, _ := bytes.Cut(line, []byte(colon))
-	value = bytes.TrimPrefix(value, []byte(space))
+	field, value, _ := bytes.Cut(line, []byte{colon})
+	value = bytes.TrimPrefix(value, []byte{space})
 	switch string(field) {
 	case fieldID:
-		if bytes.IndexByte(value, 0) < 0 {
+		if bytes.IndexByte(value, nul) < 0 {
 			msg.ID = string(decodeUTF8(value))
 		}
 	case fieldEvent:
@@ -147,7 +147,7 @@ func (r *Reader) applyField(msg *Message, line []byte) error {
 		}
 		r.data.Grow(len(value) + 1)
 		r.data.Write(value)
-		r.data.WriteByte('\n')
+		r.data.WriteByte(lf)
 	case fieldRetry:
 		if delay, ok := parseRetry(value); ok {
 			if r.retry == nil {

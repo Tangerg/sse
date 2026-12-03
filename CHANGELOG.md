@@ -6,8 +6,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `Writer.Write` sends the effective `Message.ID` on every event. An empty ID
+  now clears the receiver's last event ID. Publishers that share an ID across
+  events should supply that ID on each message. Relays can pass a decoded
+  message directly to `Write`, including after an ID reset.
+
 ### Fixed
 
+- A partial write, short write, or HTTP flush error ends the writer's stream.
+  Later calls return the same error. Validation failures leave the writer usable.
 - Complete CR-terminated events arrive immediately on an open stream. A
   following LF is consumed as part of the same terminator.
 - Readers preserve transport errors returned with the first bytes and discard

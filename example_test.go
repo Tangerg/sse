@@ -52,7 +52,7 @@ func ExampleWriter_multiline() {
 		return
 	}
 	fmt.Printf("%q", buf.String())
-	// Output: "data: first\ndata: second\n\n"
+	// Output: "id:\ndata: first\ndata: second\n\n"
 }
 
 // ExampleWriter_Comment writes a comment line. Receivers ignore comments; a

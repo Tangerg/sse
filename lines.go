@@ -8,7 +8,9 @@ import (
 
 const (
 	defaultMaxLineBytes = 64 * 1024
-	lineEndings         = "\r\n"
+	cr                  = '\r'
+	lf                  = '\n'
+	lineEndings         = string(cr) + string(lf)
 	byteOrderMark       = '\uFEFF'
 )
 
@@ -56,14 +58,15 @@ func (r *lineReader) readLine(limit int) ([]byte, error) {
 			return nil, ErrLineTooLong
 		}
 		if end < len(chunk) {
-			if chunk[end] == '\r' {
-				r.skipLeading = '\n'
+			ending := chunk[end]
+			if ending == cr {
+				r.skipLeading = lf
 			}
-			_, _ = r.input.Discard(end + 1)
+			fragment, _ := r.input.ReadSlice(ending)
 			if line == nil {
-				return chunk[:end], nil
+				return fragment[:end], nil
 			}
-			return append(line, chunk[:end]...), nil
+			return append(line, fragment[:end]...), nil
 		}
 		line = append(line, chunk...)
 		_, _ = r.input.Discard(len(chunk))

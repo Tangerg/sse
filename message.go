@@ -1,43 +1,34 @@
 package sse
 
-// Wire-protocol constants derived from the ABNF in §9.2.5.
-//
-//	end-of-line = ( cr lf / cr / lf )
-//	lf          = %x000A ; U+000A LINE FEED
-//	cr          = %x000D ; U+000D CARRIAGE RETURN
-//	space       = %x0020 ; U+0020 SPACE
-//	colon       = %x003A ; U+003A COLON
-const (
-	lf    = "\n"
-	cr    = "\r"
-	space = " "
-	colon = ":"
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
 )
 
-// The four field names recognised by the parsing algorithm (§9.2.6).
-// Any other field name is silently ignored.
 const (
-	fieldID    = "id"
-	fieldEvent = "event"
-	fieldData  = "data"
-	fieldRetry = "retry"
-)
+	colon = ':'
+	space = ' '
+	nul   = '\x00'
 
-// defaultEvent is the event type used when the "event" field is absent (§9.2.6
-// dispatch step: "… or 'message' if the event type buffer is empty").
-const defaultEvent = "message"
+	commentField = ""
+	fieldID      = "id"
+	fieldEvent   = "event"
+	fieldData    = "data"
+	fieldRetry   = "retry"
+	defaultEvent = "message"
+)
 
 // Message is a single SSE event, used both as the value produced when reading a
 // stream and as the value supplied when writing one.
 //
 // Field semantics follow §9.2.6:
 //
-//   - ID is the last-event-ID. On read it persists across events until the
-//     server sends a new value; dispatch does not clear it (an id field, even an
-//     empty one, is what changes it). Received values containing U+0000 NULL are
-//     ignored. On write, a non-empty ID emits an "id" line; an empty ID omits
-//     the line, so the receiver keeps the previous value (use [Writer.ResetID]
-//     to reset it). Writing an ID that contains CR, LF, or NUL is an error.
+//   - ID is the effective last-event-ID at dispatch. Received events inherit
+//     it until a valid id field changes it. Writing a Message sets that exact
+//     ID, including the empty string, so forwarding an event preserves a reset.
+//     An ID containing CR, LF, or NUL is invalid on write.
 //
 //   - Event is the event type. On read it defaults to "message" when the stream
 //     omits it. On write, a non-empty Event emits an "event" line; an empty
@@ -53,4 +44,23 @@ type Message struct {
 	ID    string
 	Event string
 	Data  []byte
+}
+
+func (m Message) validate() error {
+	if !utf8.ValidString(m.ID) {
+		return errors.New("sse: message ID is not valid UTF-8")
+	}
+	if strings.ContainsAny(m.ID, lineEndings+string(nul)) {
+		return fmt.Errorf("sse: message ID contains CR, LF, or NUL: %q", m.ID)
+	}
+	if !utf8.ValidString(m.Event) {
+		return errors.New("sse: event type is not valid UTF-8")
+	}
+	if strings.ContainsAny(m.Event, lineEndings) {
+		return fmt.Errorf("sse: event type contains CR or LF: %q", m.Event)
+	}
+	if !utf8.Valid(m.Data) {
+		return errors.New("sse: message data is not valid UTF-8")
+	}
+	return nil
 }

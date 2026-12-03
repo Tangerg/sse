@@ -41,11 +41,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
         Event: "update",
         Data:  []byte("hello world"),
     }); err != nil {
-        return // client disconnected
+        return
     }
-
-    // Heartbeat every ~15s to keep idle proxies from closing the connection.
-    sw.Comment("keep-alive")
 }
 ```
 
@@ -68,7 +65,7 @@ sw := sse.NewWriter(w)
 if err := sw.Retry(5 * time.Second); err != nil {
     return err
 }
-err := sw.Write(sse.Message{
+return sw.Write(sse.Message{
     Event: "ping",
     Data:  []byte("{}"),
 })
@@ -78,14 +75,21 @@ Every `Write` call emits a dispatchable event — a single `data:` line is
 written even when `Data` is empty, so an event carrying only a type (e.g. a
 refresh signal) is expressible. All fields must be valid UTF-8. An `ID`
 containing CR, LF, or NUL, or an `Event` containing CR or LF, is rejected with
-an error rather than silently altered.
+an error before any bytes are written. A write or flush failure ends the
+stream. Further calls return the same error.
+
+`Message.ID` is the effective ID of the event. Supply the same ID on
+successive messages when they share a reconnection point. An empty ID
+clears that point, including when forwarding a message from a reader.
 
 `Retry` and `ResetID` emit standalone control frames — a new reconnection time,
 or a reset of the last event ID — without dispatching an event:
 
 ```go
-sw.Retry(10 * time.Second) // retry: 10000
-sw.ResetID()               // id:
+if err := sw.Retry(10 * time.Second); err != nil {
+    return err
+}
+return sw.ResetID()
 ```
 
 ## Reading
@@ -162,46 +166,18 @@ at the limit is accepted. A larger payload yields `ErrEventTooLarge`.
 `json.Unmarshal` on receipt:
 
 ```go
-payload, _ := json.Marshal(OrderEvent{OrderID: "ord_123", Status: "shipped"})
-sw.Write(sse.Message{ID: "1", Event: "order.updated", Data: payload})
+payload, err := json.Marshal(OrderEvent{OrderID: "ord_123", Status: "shipped"})
+if err != nil { return err }
+if err := sw.Write(sse.Message{ID: "1", Event: "order.updated", Data: payload}); err != nil {
+    return err
+}
 
 for msg, err := range sr.Messages() {
-    if err != nil { log.Fatal(err) }
+    if err != nil { return err }
     var evt OrderEvent
-    if err := json.Unmarshal(msg.Data, &evt); err != nil { log.Fatal(err) }
+    if err := json.Unmarshal(msg.Data, &evt); err != nil { return err }
 }
 ```
-
-## API
-
-```go
-type Message struct {
-    ID    string
-    Event string
-    Data  []byte
-}
-
-func NewReader(r io.Reader) *Reader
-func NewHTTPReader(resp *http.Response) (*Reader, error)
-func (r *Reader) Messages() iter.Seq2[Message, error]
-func (r *Reader) LastEventID() string
-func (r *Reader) Retry() (time.Duration, bool)
-// Reader.MaxLineBytes int  — per-line limit; 0 uses the 64 KiB default (ErrLineTooLong).
-// Reader.MaxEventBytes int — per-event data limit; 0 means unlimited (ErrEventTooLarge).
-
-func NewWriter(w io.Writer) *Writer
-func NewHTTPWriter(rw http.ResponseWriter) *Writer
-func (w *Writer) Write(msg Message) error
-func (w *Writer) Comment(comment string) error
-func (w *Writer) Retry(delay time.Duration) error
-func (w *Writer) ResetID() error
-```
-
-| Field   | Wire field | Notes |
-|---------|-----------|-------|
-| `ID`    | `id`      | Last-event-ID. Persists across events on read; received values containing NUL are ignored. On write an empty ID omits the line. |
-| `Event` | `event`   | Defaults to `"message"` when absent. On write an empty value omits the line. |
-| `Data`  | `data`    | Multi-line values are one `data:` line each; joined with LF on read. An empty `Data` still emits one `data:` line so the event dispatches. |
 
 ## Spec compliance
 

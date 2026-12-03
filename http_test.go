@@ -100,10 +100,11 @@ func TestNewHTTPReader(t *testing.T) {
 	})
 }
 
-func TestSetSSEHeaders(t *testing.T) {
+func TestHTTPWriterHeaders(t *testing.T) {
 	t.Run("sets Content-Type and Cache-Control", func(t *testing.T) {
-		h := http.Header{}
-		setSSEHeaders(h)
+		rr := httptest.NewRecorder()
+		NewHTTPWriter(rr)
+		h := rr.Header()
 		if got := h.Get("Content-Type"); got != "text/event-stream; charset=utf-8" {
 			t.Errorf("Content-Type = %q", got)
 		}
@@ -113,17 +114,19 @@ func TestSetSSEHeaders(t *testing.T) {
 	})
 
 	t.Run("does not set a Connection header", func(t *testing.T) {
-		h := http.Header{}
-		setSSEHeaders(h)
+		rr := httptest.NewRecorder()
+		NewHTTPWriter(rr)
+		h := rr.Header()
 		if got := h.Get("Connection"); got != "" {
 			t.Errorf("Connection = %q, want empty (hop-by-hop, forbidden under HTTP/2)", got)
 		}
 	})
 
 	t.Run("does not override existing Cache-Control", func(t *testing.T) {
-		h := http.Header{}
+		rr := httptest.NewRecorder()
+		h := rr.Header()
 		h.Set("Cache-Control", "no-store")
-		setSSEHeaders(h)
+		NewHTTPWriter(rr)
 		if got := h.Get("Cache-Control"); got != "no-store" {
 			t.Errorf("Cache-Control = %q, want %q", got, "no-store")
 		}
@@ -135,6 +138,51 @@ func TestSetSSEHeaders(t *testing.T) {
 // http.ResponseController is unsupported.
 type nonFlusher struct {
 	http.ResponseWriter
+}
+
+type wrappedResponseWriter struct{ http.ResponseWriter }
+
+func (w wrappedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+type shortResponseWriter struct{ *httptest.ResponseRecorder }
+
+func (w shortResponseWriter) Write(p []byte) (int, error) {
+	return w.ResponseRecorder.Write(p[:len(p)-1])
+}
+
+func TestHTTPWriterFlushesOnlyCompleteFrames(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := NewHTTPWriter(shortResponseWriter{rec}).Comment("heartbeat")
+	if !errors.Is(err, io.ErrShortWrite) || rec.Flushed {
+		t.Errorf("short write: err = %v, flushed = %t", err, rec.Flushed)
+	}
+}
+
+type flushRecorder struct {
+	*httptest.ResponseRecorder
+	flushes int
+	err     error
+}
+
+func (r *flushRecorder) FlushError() error {
+	r.flushes++
+	return r.err
+}
+
+func TestHTTPWriterFlushFailureIsTerminal(t *testing.T) {
+	want := errors.New("flush failed")
+	rec := &flushRecorder{ResponseRecorder: httptest.NewRecorder(), err: want}
+	w := NewHTTPWriter(wrappedResponseWriter{rec})
+	if err := w.Comment("first"); !errors.Is(err, want) {
+		t.Fatalf("first flush returned %v, want %v", err, want)
+	}
+	rec.err = nil
+	if err := w.Retry(0); !errors.Is(err, want) {
+		t.Errorf("next frame returned %v, want %v", err, want)
+	}
+	if rec.flushes != 1 || rec.Body.String() != ": first\n" {
+		t.Errorf("flushes = %d, body = %q", rec.flushes, rec.Body)
+	}
 }
 
 type errorResponseWriter struct {
