@@ -17,7 +17,7 @@ Full API reference and runnable examples:
 
 ## Requirements
 
-Go 1.23 or later.
+Go 1.23 or later. Development and linting use the toolchain selected in `go.mod`.
 
 ## Installation
 
