@@ -92,7 +92,7 @@ func TestWriterSetLastEventID(t *testing.T) {
 		r := NewReader(&buf)
 		msgs, err := collectMessages(r)
 		if err != nil || len(msgs) != 1 || msgs[0].ID != tc.id || r.LastEventID() != tc.id {
-			t.Errorf("last ID %q, messages %q, error %v", r.LastEventID(), msgs, err)
+			t.Errorf("last ID %q, messages %+v, error %v", r.LastEventID(), msgs, err)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func TestRetryMillisecondsRelay(t *testing.T) {
 		}
 		msgs, err := collectMessages(r)
 		if err != nil || len(msgs) != 0 {
-			t.Fatalf("retry-only stream yielded %q, %v", msgs, err)
+			t.Fatalf("retry-only stream yielded %+v, %v", msgs, err)
 		}
 		var dst bytes.Buffer
 		if err := NewWriter(&dst).RetryMilliseconds(r.RetryMilliseconds()); err != nil {

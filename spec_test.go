@@ -15,7 +15,7 @@ func TestSpec_FieldNameCaseSensitive(t *testing.T) {
 	}
 	msg := msgs[0]
 	if msg.ID != "" || msg.Event != "message" || string(msg.Data) != "probe" {
-		t.Errorf("case-mismatched field changed event to %q", msg)
+		t.Errorf("case-mismatched field changed event to %+v", msg)
 	}
 	if d, ok := r.Retry(); ok {
 		t.Errorf("case-mismatched retry set delay to %v", d)

@@ -91,7 +91,7 @@ func TestReaderMessagesOwnTheirData(t *testing.T) {
 	}
 }
 
-func requireMessages(t *testing.T, input string, count int) []Message {
+func requireMessages(t *testing.T, input string, count int) []ReceivedMessage {
 	t.Helper()
 	msgs, err := collectMessages(NewReader(strings.NewReader(input)))
 	if err != nil {
@@ -147,7 +147,7 @@ func TestNewReader(t *testing.T) {
 
 	t.Run("reads messages", func(t *testing.T) {
 		r := NewReader(strings.NewReader("data: hello\n\n"))
-		var msgs []Message
+		var msgs []ReceivedMessage
 		for msg, err := range r.Messages() {
 			if err != nil {
 				t.Fatal(err)
@@ -220,7 +220,7 @@ func TestReaderMaxLineBytes(t *testing.T) {
 	t.Run("raised limit accepts large line", func(t *testing.T) {
 		r := NewReader(strings.NewReader(input))
 		r.MaxLineBytes = 256 * 1024
-		var msgs []Message
+		var msgs []ReceivedMessage
 		for msg, err := range r.Messages() {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -248,8 +248,8 @@ func TestReaderMaxLineBytes(t *testing.T) {
 	})
 }
 
-func collectMessages(r *Reader) ([]Message, error) {
-	var msgs []Message
+func collectMessages(r *Reader) ([]ReceivedMessage, error) {
+	var msgs []ReceivedMessage
 	for msg, err := range r.Messages() {
 		if err != nil {
 			return msgs, err
@@ -472,4 +472,21 @@ func TestReaderMessages(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestEventIDPresenceIsLocalToTheDispatchedBlock(t *testing.T) {
+	input := "id: checkpoint\n\ndata: inherited\n\n" +
+		"data: repeated\nid: checkpoint\nid: bad\x00id\n\n" +
+		"id: bad\x00id\ndata: ignored\n\n" +
+		"id: first\nid\ndata: reset\n\n" +
+		"data: empty\n\n"
+	want := []struct {
+		id  string
+		set bool
+	}{{"checkpoint", false}, {"checkpoint", true}, {"checkpoint", false}, {"", true}, {"", false}}
+	for i, msg := range requireMessages(t, input, len(want)) {
+		if msg.ID != want[i].id || msg.IDSet != want[i].set {
+			t.Errorf("%s: effective ID %q, IDSet %t, want %+v", msg.Data, msg.ID, msg.IDSet, want[i])
+		}
+	}
 }

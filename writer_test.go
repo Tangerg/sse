@@ -103,7 +103,7 @@ func TestForwardedMessagesPreserveLastEventID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := out.Write(msg); err != nil {
+		if err := out.Write(msg.Message); err != nil {
 			t.Fatal(err)
 		}
 	}

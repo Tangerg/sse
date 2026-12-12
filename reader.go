@@ -52,8 +52,8 @@ func (r *Reader) LastEventID() string {
 	return r.lastEventID
 }
 
-func (r *Reader) read() (Message, error) {
-	msg := Message{ID: r.lastEventID}
+func (r *Reader) read() (ReceivedMessage, error) {
+	msg := ReceivedMessage{Message: Message{ID: r.lastEventID}}
 	for r.err == nil {
 		line, err := r.lines.readLine(r.MaxLineBytes)
 		if err != nil {
@@ -76,19 +76,20 @@ func (r *Reader) read() (Message, error) {
 			return msg, nil
 		}
 		msg.Event = ""
+		msg.IDSet = false
 	}
 	r.data = bytes.Buffer{}
-	return Message{}, r.err
+	return ReceivedMessage{}, r.err
 }
 
 // Messages yields complete events in order. Breaking the loop leaves the next
 // event available to a later iteration. Closing the underlying stream can
 // interrupt a blocked read.
 //
-// Clean EOF ends iteration. On failure, the iterator yields a zero Message and
+// Clean EOF ends iteration. On failure, the iterator yields a zero ReceivedMessage and
 // the error, then stops. Later iterations report the same error.
-func (r *Reader) Messages() iter.Seq2[Message, error] {
-	return func(yield func(Message, error) bool) {
+func (r *Reader) Messages() iter.Seq2[ReceivedMessage, error] {
+	return func(yield func(ReceivedMessage, error) bool) {
 		for {
 			msg, err := r.read()
 			if err == io.EOF {
@@ -101,13 +102,14 @@ func (r *Reader) Messages() iter.Seq2[Message, error] {
 	}
 }
 
-func (r *Reader) applyField(msg *Message, line []byte) error {
+func (r *Reader) applyField(msg *ReceivedMessage, line []byte) error {
 	field, value, _ := bytes.Cut(line, []byte{colon})
 	value = bytes.TrimPrefix(value, []byte{space})
 	switch string(field) {
 	case fieldID:
 		if bytes.IndexByte(value, nul) < 0 {
 			msg.ID = string(decodeUTF8(value))
+			msg.IDSet = true
 		}
 	case fieldEvent:
 		msg.Event = string(decodeUTF8(value))

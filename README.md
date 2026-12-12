@@ -120,6 +120,13 @@ as `U+FFFD` per the Encoding Standard. A non-nil error means an I/O failure,
 is no context parameter: to interrupt a read blocked on a stalled connection,
 close `resp.Body`; to stop consuming, break out of the loop.
 
+Each `ReceivedMessage` embeds a `Message`. Its `ID` is the effective
+reconnection ID. Check `msg.IDSet` when the application requires an ID in
+this block. A repeated ID and an explicit empty reset both set it. An ID
+in a preceding control-only block updates the reconnection point and
+leaves `IDSet` false on a subsequent event that omits the field.
+Use `sw.Write(msg.Message)` to relay the effective event.
+
 After the loop ends, `LastEventID()` and `Retry()` report the reconnection
 state. An ID takes effect at a blank line, including in a standalone frame.
 A retry takes effect at its line ending. An unterminated final field is discarded.

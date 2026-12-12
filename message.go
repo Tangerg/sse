@@ -20,8 +20,17 @@ const (
 	defaultEvent = "message"
 )
 
-// Message is a single SSE event, used both as the value produced when reading a
-// stream and as the value supplied when writing one.
+// ReceivedMessage pairs an event with the field presence observed by [Reader].
+type ReceivedMessage struct {
+	Message
+
+	// IDSet reports whether this event block contained a valid id field.
+	// An explicit reset or a repeated ID counts. A standalone control
+	// block affects the effective ID without setting IDSet on a later event.
+	IDSet bool
+}
+
+// Message is the effective SSE event. [Writer.Write] sends its exact ID.
 //
 // Field semantics follow §9.2.6:
 //

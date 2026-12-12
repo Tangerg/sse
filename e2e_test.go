@@ -46,9 +46,9 @@ func cleanupResponse(t *testing.T, resp *http.Response) {
 	})
 }
 
-func collectAll(t *testing.T, r *sse.Reader) []sse.Message {
+func collectAll(t *testing.T, r *sse.Reader) []sse.ReceivedMessage {
 	t.Helper()
-	var msgs []sse.Message
+	var msgs []sse.ReceivedMessage
 	for msg, err := range r.Messages() {
 		if err != nil {
 			t.Fatalf("Messages: %v", err)

@@ -6,6 +6,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+### Breaking changes
+
+`Reader.Messages` yields `ReceivedMessage` with an embedded `Message`.
+Read `IDSet` to distinguish a valid id field in the current block from
+an inherited checkpoint. An explicit reset sets `IDSet` even when `ID`
+is empty. Existing `msg.ID`, `msg.Event` and `msg.Data` reads keep their
+meaning. Use `writer.Write(msg.Message)` to forward the effective event
+and change typed iterator consumers to accept `ReceivedMessage`.
+
+Upgrade with `go get github.com/Tangerg/sse@v0.2.0`.
+
 ## [0.1.0] - 2026-12-03
 
 Upgrade with `go get github.com/Tangerg/sse@v0.1.0` (Go 1.23 or later).
@@ -180,7 +193,8 @@ Initial release.
 
 [0.0.2]: https://github.com/Tangerg/sse/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Tangerg/sse/releases/tag/v0.0.1
-[Unreleased]: https://github.com/Tangerg/sse/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Tangerg/sse/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Tangerg/sse/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Tangerg/sse/compare/v0.0.6...v0.1.0
 [0.0.6]: https://github.com/Tangerg/sse/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/Tangerg/sse/compare/v0.0.4...v0.0.5

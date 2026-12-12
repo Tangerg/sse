@@ -72,7 +72,7 @@ func TestHTTPReaderContentType(t *testing.T) {
 			if tc.accepted {
 				msgs, err := collectMessages(r)
 				if err != nil || len(msgs) != 1 || string(msgs[0].Data) != "café�" {
-					t.Errorf("decoded messages = %q, %v", msgs, err)
+					t.Errorf("decoded messages = %+v, %v", msgs, err)
 				}
 			}
 		})
