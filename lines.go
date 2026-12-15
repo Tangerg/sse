@@ -15,7 +15,8 @@ const (
 )
 
 type lineReader struct {
-	input *bufio.Reader
+	input      *bufio.Reader
+	blockBytes int
 	// A CR ends the current line immediately. Its optional LF belongs to the
 	// next read, just as an optional BOM belongs to the first read.
 	skipLeading rune
@@ -27,7 +28,7 @@ func newLineReader(src io.Reader) lineReader {
 
 // A returned line excludes its terminator and is valid until the next read.
 // EOF discards any fragment still waiting for a terminator.
-func (r *lineReader) readLine(limit int) ([]byte, error) {
+func (r *lineReader) readLine(limit, maxBlock int) ([]byte, error) {
 	if r.skipLeading != 0 {
 		ch, _, err := r.input.ReadRune()
 		if err != nil {
@@ -35,6 +36,12 @@ func (r *lineReader) readLine(limit int) ([]byte, error) {
 		}
 		if ch != r.skipLeading {
 			_ = r.input.UnreadRune()
+		} else if ch == lf && r.blockBytes > 0 {
+			// A CR dispatches immediately. Charge its LF only within an open block.
+			if r.blockBytes == maxBlock {
+				return nil, ErrBlockTooLarge
+			}
+			r.blockBytes++
 		}
 		r.skipLeading = 0
 	}
@@ -51,6 +58,16 @@ func (r *lineReader) readLine(limit int) ([]byte, error) {
 		if end < 0 {
 			end = len(chunk)
 		}
+		size := end
+		if end < len(chunk) {
+			size++
+		}
+		if maxBlock > 0 {
+			if size > maxBlock-r.blockBytes {
+				return nil, ErrBlockTooLarge
+			}
+			r.blockBytes += size
+		}
 		if end > limit-len(line) {
 			return nil, ErrLineTooLong
 		}
@@ -58,6 +75,9 @@ func (r *lineReader) readLine(limit int) ([]byte, error) {
 			ending := chunk[end]
 			if ending == cr {
 				r.skipLeading = lf
+			}
+			if end == 0 && len(line) == 0 {
+				r.blockBytes = 0
 			}
 			fragment, _ := r.input.ReadSlice(ending)
 			if line == nil {

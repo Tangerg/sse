@@ -26,7 +26,7 @@ func TestLineReader(t *testing.T) {
 			r := newLineReader(iotest.OneByteReader(strings.NewReader(tc.input)))
 			var lines []string
 			for {
-				line, err := r.readLine(0)
+				line, err := r.readLine(0, 0)
 				if err == io.EOF {
 					break
 				}

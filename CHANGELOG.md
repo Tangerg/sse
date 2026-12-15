@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+### Added
+
+- `Reader.Reconnect` retains committed reconnection state across streams.
+- `Reader.MaxBlockBytes` bounds each wire block including ignored fields,
+  with `ErrBlockTooLarge` for blocks over budget.
+
 ## [0.3.0] - 2026-12-15
 
 ### Breaking changes
@@ -202,7 +210,8 @@ Initial release.
 
 [0.0.2]: https://github.com/Tangerg/sse/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Tangerg/sse/releases/tag/v0.0.1
-[Unreleased]: https://github.com/Tangerg/sse/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Tangerg/sse/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Tangerg/sse/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Tangerg/sse/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Tangerg/sse/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Tangerg/sse/compare/v0.0.6...v0.1.0

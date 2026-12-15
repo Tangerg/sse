@@ -146,6 +146,10 @@ if d, ok := sr.Retry(); ok {
 }
 ```
 
+After opening a replacement stream, call `sr.Reconnect(nextBody)` before
+iterating again. The reader keeps the committed ID, retry delay and limits.
+The caller closes the old body and decides whether to resume.
+
 ### Plain `io.Reader`
 
 ```go
@@ -169,6 +173,12 @@ A line exceeding the limit makes `Messages` yield a non-nil error. For untrusted
 streams, set `MaxEventBytes` to cap the byte length of `ReceivedMessage.Data`, including
 UTF-8 replacement characters and the newlines between data fields. A payload
 at the limit is accepted. A larger payload yields `ErrEventTooLarge`.
+
+Use `MaxBlockBytes` to bound the wire size of each block, including comments,
+control fields and line endings. This also bounds streams that keep adding
+fields without ever dispatching an event. An oversized block yields
+`ErrBlockTooLarge`. The initial BOM and the optional LF after a CR that ends
+a block do not count.
 
 ### JSON data
 

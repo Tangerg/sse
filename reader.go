@@ -9,6 +9,8 @@ import (
 )
 
 var (
+	// ErrBlockTooLarge means one event block exceeds [Reader.MaxBlockBytes].
+	ErrBlockTooLarge = errors.New("sse: block exceeds MaxBlockBytes")
 	// ErrEventTooLarge means the decoded payload exceeds [Reader.MaxEventBytes].
 	ErrEventTooLarge = errors.New("sse: event too large")
 	// ErrLineTooLong means a wire line exceeds [Reader.MaxLineBytes].
@@ -30,6 +32,12 @@ type Reader struct {
 	// and joining data lines with LF. A value of zero or less means unlimited.
 	MaxEventBytes int
 
+	// MaxBlockBytes caps the wire bytes from the first field through the
+	// terminating blank line, including comments, unknown fields and line
+	// endings. The initial BOM and an optional LF after a terminating CR are
+	// excluded. A value of zero or less means unlimited.
+	MaxBlockBytes int
+
 	lines             lineReader
 	err               error // terminal result, including io.EOF
 	lastEventID       string
@@ -40,10 +48,21 @@ type Reader struct {
 // NewReader returns a Reader that parses r when iteration begins. It panics if
 // r is nil.
 func NewReader(r io.Reader) *Reader {
-	if r == nil {
+	reader := new(Reader)
+	reader.Reconnect(r)
+	return reader
+}
+
+// Reconnect switches to a new stream, retaining the last committed event ID,
+// retry delay and limits. It discards unfinished input and any terminal error.
+// The caller owns both streams and decides when to reconnect.
+func (r *Reader) Reconnect(src io.Reader) {
+	if src == nil {
 		panic("sse: reader cannot be nil")
 	}
-	return &Reader{lines: newLineReader(r)}
+	r.lines = newLineReader(src)
+	r.err = nil
+	r.data = bytes.Buffer{}
 }
 
 // LastEventID reports the ID committed at the most recent blank line,
@@ -55,7 +74,7 @@ func (r *Reader) LastEventID() string {
 func (r *Reader) read() (ReceivedMessage, error) {
 	msg := ReceivedMessage{ID: r.lastEventID}
 	for r.err == nil {
-		line, err := r.lines.readLine(r.MaxLineBytes)
+		line, err := r.lines.readLine(r.MaxLineBytes, r.MaxBlockBytes)
 		if err != nil {
 			r.err = err
 			break

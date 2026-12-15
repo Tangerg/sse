@@ -490,3 +490,52 @@ func TestEventIDPresenceIsLocalToTheDispatchedBlock(t *testing.T) {
 		}
 	}
 }
+
+func TestReconnectKeepsCommittedState(t *testing.T) {
+	r := NewReader(strings.NewReader("id: previous\nretry: 25\n\nid: partial\ndata: incomplete\n"))
+	r.MaxBlockBytes = 64
+	if messages, err := collectMessages(r); err != nil || len(messages) != 0 {
+		t.Fatalf("unfinished event: %v, %v", messages, err)
+	}
+	r.Reconnect(strings.NewReader(": heartbeat\n\n"))
+	if _, err := collectMessages(r); err != nil || r.LastEventID() != "previous" || r.RetryMilliseconds() != "25" {
+		t.Fatalf("after heartbeat: id=%q retry=%q err=%v", r.LastEventID(), r.RetryMilliseconds(), err)
+	}
+	r.Reconnect(strings.NewReader("data: resumed\n\nid:\n\n"))
+	events, err := collectMessages(r)
+	if err != nil || len(events) != 1 || events[0].ID != "previous" || events[0].IDSet || string(events[0].Data) != "resumed" || r.LastEventID() != "" {
+		t.Fatalf("resumption: %v, id=%q, err=%v", events, r.LastEventID(), err)
+	}
+	r.Reconnect(strings.NewReader(strings.Repeat(":\n", 33)))
+	if _, err := collectMessages(r); !errors.Is(err, ErrBlockTooLarge) {
+		t.Fatalf("unbounded comments: %v", err)
+	}
+	r.Reconnect(strings.NewReader("data: next\n\n"))
+	if events, err := collectMessages(r); err != nil || len(events) != 1 || events[0].ID != "" {
+		t.Fatalf("after reset: %v, %v", events, err)
+	}
+}
+
+func TestReaderWireBlockBudget(t *testing.T) {
+	partial := NewReader(strings.NewReader(":\r\n"))
+	partial.MaxBlockBytes = 2
+	if _, err := collectMessages(partial); !errors.Is(err, ErrBlockTooLarge) {
+		t.Fatalf("oversized CRLF field at EOF: %v", err)
+	}
+	for _, lineEnd := range []string{"\n", "\r", "\r\n"} {
+		block := strings.Join([]string{": note", "other: field", "id: x", "data: a", "", ""}, lineEnd)
+		r := NewReader(strings.NewReader("\ufeff" + block + block))
+		r.MaxBlockBytes = len(block)
+		if lineEnd == "\r\n" {
+			r.MaxBlockBytes--
+		}
+		if events, err := collectMessages(r); err != nil || len(events) != 2 {
+			t.Fatalf("%q: %v, %v", lineEnd, events, err)
+		}
+		r.MaxBlockBytes--
+		r.Reconnect(strings.NewReader(block))
+		if events, err := collectMessages(r); len(events) != 0 || !errors.Is(err, ErrBlockTooLarge) {
+			t.Fatalf("%q: %v, %v", lineEnd, events, err)
+		}
+	}
+}
