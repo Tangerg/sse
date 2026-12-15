@@ -36,8 +36,9 @@ client immediately:
 func handler(w http.ResponseWriter, r *http.Request) {
     sw := sse.NewHTTPWriter(w)
 
+    id := "1"
     if err := sw.Write(sse.Message{
-        ID:    "1",
+        ID:    &id,
         Event: "update",
         Data:  []byte("hello world"),
     }); err != nil {
@@ -78,9 +79,8 @@ containing CR, LF, or NUL, or an `Event` containing CR or LF, is rejected with
 an error before any bytes are written. A write or flush failure ends the
 stream. Further calls return the same error.
 
-`Message.ID` is the effective ID of the event. Supply the same ID on
-successive messages when they share a reconnection point. An empty ID
-clears that point, including when forwarding a message from a reader.
+Omit `Message.ID` to inherit the current checkpoint. Use `ID: &id` to
+send a specific value. An explicit empty string resets the checkpoint.
 
 `Retry` and `SetLastEventID` can update a client's reconnection state without
 dispatching an event. An empty ID clears the reconnection point.
@@ -120,12 +120,13 @@ as `U+FFFD` per the Encoding Standard. A non-nil error means an I/O failure,
 is no context parameter: to interrupt a read blocked on a stalled connection,
 close `resp.Body`; to stop consuming, break out of the loop.
 
-Each `ReceivedMessage` embeds a `Message`. Its `ID` is the effective
+The `ID` of each `ReceivedMessage` is the effective
 reconnection ID. Check `msg.IDSet` when the application requires an ID in
 this block. A repeated ID and an explicit empty reset both set it. An ID
 in a preceding control-only block updates the reconnection point and
 leaves `IDSet` false on a subsequent event that omits the field.
-Use `sw.Write(msg.Message)` to relay the effective event.
+Use `sw.Write(sse.Message{ID: &msg.ID, Event: msg.Event, Data: msg.Data})`
+to relay the effective event, including standalone checkpoint changes.
 
 After the loop ends, `LastEventID()` and `Retry()` report the reconnection
 state. An ID takes effect at a blank line, including in a standalone frame.
@@ -165,7 +166,7 @@ sr.MaxLineBytes = 512 * 1024 // 512 KiB per line
 ```
 
 A line exceeding the limit makes `Messages` yield a non-nil error. For untrusted
-streams, set `MaxEventBytes` to cap the byte length of `Message.Data`, including
+streams, set `MaxEventBytes` to cap the byte length of `ReceivedMessage.Data`, including
 UTF-8 replacement characters and the newlines between data fields. A payload
 at the limit is accepted. A larger payload yields `ErrEventTooLarge`.
 
@@ -177,7 +178,8 @@ at the limit is accepted. A larger payload yields `ErrEventTooLarge`.
 ```go
 payload, err := json.Marshal(OrderEvent{OrderID: "ord_123", Status: "shipped"})
 if err != nil { return err }
-if err := sw.Write(sse.Message{ID: "1", Event: "order.updated", Data: payload}); err != nil {
+id := "1"
+if err := sw.Write(sse.Message{ID: &id, Event: "order.updated", Data: payload}); err != nil {
     return err
 }
 

@@ -281,7 +281,7 @@ func TestControlFrameRoundTrip(t *testing.T) {
 	t.Run("standalone reset after a dispatched event", func(t *testing.T) {
 		var buf bytes.Buffer
 		w := NewWriter(&buf)
-		if err := w.Write(Message{ID: "5", Data: []byte("x")}); err != nil {
+		if err := w.Write(Message{ID: eventID("5"), Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 		if err := w.SetLastEventID(""); err != nil {

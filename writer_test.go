@@ -73,7 +73,7 @@ func TestWriterCanContinueAfterInvalidInput(t *testing.T) {
 	var wire bytes.Buffer
 	w := NewWriter(&wire)
 	for _, err := range []error{
-		w.Write(Message{ID: "first", Data: []byte{0xff}}),
+		w.Write(Message{ID: eventID("first"), Data: []byte{0xff}}),
 		w.Comment("\xff"),
 		w.Retry(-1),
 		w.RetryMilliseconds(""),
@@ -87,7 +87,7 @@ func TestWriterCanContinueAfterInvalidInput(t *testing.T) {
 			t.Fatal("invalid input accepted")
 		}
 	}
-	if err := w.Write(Message{ID: "next", Data: []byte("ok")}); err != nil {
+	if err := w.Write(Message{ID: eventID("next"), Data: []byte("ok")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := wire.String(); got != "id: next\ndata: ok\n\n" {
@@ -103,7 +103,7 @@ func TestForwardedMessagesPreserveLastEventID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := out.Write(msg.Message); err != nil {
+		if err := out.Write(Message{ID: &msg.ID, Event: msg.Event, Data: msg.Data}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -136,6 +136,8 @@ func TestNewWriter(t *testing.T) {
 }
 
 // writeMessage encodes msg to a buffer and returns the output.
+func eventID(id string) *string { return &id }
+
 func writeMessage(t *testing.T, msg Message) string {
 	t.Helper()
 	var buf bytes.Buffer
@@ -177,13 +179,13 @@ func TestWriterWrite(t *testing.T) {
 	})
 
 	t.Run("id field written", func(t *testing.T) {
-		if got := writeMessage(t, Message{ID: "42", Data: []byte("hello")}); !strings.Contains(got, "id: 42\n") {
+		if got := writeMessage(t, Message{ID: eventID("42"), Data: []byte("hello")}); !strings.Contains(got, "id: 42\n") {
 			t.Errorf("got %q", got)
 		}
 	})
 
 	t.Run("empty ID resets the receiver", func(t *testing.T) {
-		if got := writeMessage(t, Message{Data: []byte("hello")}); !strings.HasPrefix(got, "id:\n") {
+		if got := writeMessage(t, Message{ID: eventID(""), Data: []byte("hello")}); !strings.HasPrefix(got, "id:\n") {
 			t.Errorf("missing ID reset in %q", got)
 		}
 	})
@@ -213,7 +215,7 @@ func TestWriterWrite(t *testing.T) {
 		var buf bytes.Buffer
 		w := NewWriter(&buf)
 		for _, id := range []string{"a\nb", "a\rb", "a\x00b"} {
-			if err := w.Write(Message{ID: id, Data: []byte("x")}); err == nil {
+			if err := w.Write(Message{ID: eventID(id), Data: []byte("x")}); err == nil {
 				t.Errorf("ID %q: expected error, got nil", id)
 			}
 		}
@@ -237,7 +239,7 @@ func TestWriterWrite(t *testing.T) {
 			name string
 			msg  Message
 		}{
-			{"ID", Message{ID: string([]byte{0xff}), Data: []byte("x")}},
+			{"ID", Message{ID: eventID(string([]byte{0xff})), Data: []byte("x")}},
 			{"event", Message{Event: string([]byte{0xff}), Data: []byte("x")}},
 			{"data", Message{Data: []byte{0xff}}},
 		}
@@ -334,7 +336,7 @@ func TestRoundTrip(t *testing.T) {
 		msg  Message
 	}{
 		{"data only", Message{Data: []byte("hello")}},
-		{"all fields", Message{ID: "1", Event: "update", Data: []byte("hello world")}},
+		{"all fields", Message{ID: eventID("1"), Event: "update", Data: []byte("hello world")}},
 		{"multi-line data", Message{Data: []byte("line1\nline2\nline3")}},
 		{"data ending with newline", Message{Data: []byte("hello\n")}},
 		{"NUL in event and data", Message{Event: "x\x00y", Data: []byte("a\x00b")}},
@@ -355,8 +357,12 @@ func TestRoundTrip(t *testing.T) {
 			if string(got.Data) != string(tt.msg.Data) {
 				t.Errorf("data = %q, want %q", got.Data, tt.msg.Data)
 			}
-			if got.ID != tt.msg.ID {
-				t.Errorf("id = %q, want %q", got.ID, tt.msg.ID)
+			var wantID string
+			if tt.msg.ID != nil {
+				wantID = *tt.msg.ID
+			}
+			if got.ID != wantID || got.IDSet != (tt.msg.ID != nil) {
+				t.Errorf("id = %q, want %q", got.ID, wantID)
 			}
 			wantEvent := tt.msg.Event
 			if wantEvent == "" {

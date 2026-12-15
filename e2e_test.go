@@ -60,7 +60,7 @@ func collectAll(t *testing.T, r *sse.Reader) []sse.ReceivedMessage {
 
 func TestE2E_SingleMessage(t *testing.T) {
 	srv := serveEvents(t, func(w *sse.Writer) error {
-		return w.Write(sse.Message{ID: "1", Event: "greet", Data: []byte("hello")})
+		return w.Write(sse.Message{ID: eventID("1"), Event: "greet", Data: []byte("hello")})
 	})
 
 	msgs := collectAll(t, connect(t, srv))
@@ -114,7 +114,7 @@ func TestE2E_AllFields(t *testing.T) {
 			return err
 		}
 		return w.Write(sse.Message{
-			ID:    "42",
+			ID:    eventID("42"),
 			Event: "update",
 			Data:  []byte("payload"),
 		})
@@ -174,24 +174,28 @@ func TestE2E_HeartbeatComment(t *testing.T) {
 	}
 }
 
-func TestE2E_EmptyMessageIDResetsReceiver(t *testing.T) {
+func eventID(id string) *string { return &id }
+
+func TestE2E_OptionalMessageID(t *testing.T) {
 	srv := serveEvents(t, func(w *sse.Writer) error {
-		if err := w.Write(sse.Message{ID: "7", Data: []byte("first")}); err != nil {
-			return err
+		for _, id := range []*string{eventID("7"), nil, eventID("7"), eventID(""), nil} {
+			if err := w.Write(sse.Message{ID: id, Data: []byte("value")}); err != nil {
+				return err
+			}
 		}
-		return w.Write(sse.Message{Data: []byte("second")})
+		return nil
 	})
-
 	msgs := collectAll(t, connect(t, srv))
-
-	if len(msgs) != 2 {
-		t.Fatalf("got %d messages, want 2", len(msgs))
+	if len(msgs) != 5 {
+		t.Fatalf("got %d messages, want 5", len(msgs))
 	}
-	if msgs[0].ID != "7" {
-		t.Errorf("msgs[0].ID = %q, want %q", msgs[0].ID, "7")
-	}
-	if msgs[1].ID != "" {
-		t.Errorf("msgs[1].ID = %q, want an empty ID", msgs[1].ID)
+	for i, want := range []struct {
+		id  string
+		set bool
+	}{{"7", true}, {"7", false}, {"7", true}, {"", true}, {"", false}} {
+		if msgs[i].ID != want.id || msgs[i].IDSet != want.set {
+			t.Errorf("event %d: %+v, want %+v", i, msgs[i], want)
+		}
 	}
 }
 
@@ -269,7 +273,7 @@ func TestE2E_JSONData(t *testing.T) {
 				return err
 			}
 			if err := w.Write(sse.Message{
-				ID:    strconv.Itoa(i + 1),
+				ID:    eventID(strconv.Itoa(i + 1)),
 				Event: "order.updated",
 				Data:  data,
 			}); err != nil {

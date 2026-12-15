@@ -12,7 +12,7 @@
 // as soon as its line is read. The caller controls connection lifetime and
 // reconnection.
 //
-// [Writer.Write] sends one event with its effective ID. [Writer.Comment],
+// [Writer.Write] sends one event with an optional id field. [Writer.Comment],
 // [Writer.Retry], and [Writer.SetLastEventID] send heartbeats or change reconnection
 // state without dispatching an event. [NewHTTPWriter] flushes each complete
 // frame. A transport failure ends that writer's stream.

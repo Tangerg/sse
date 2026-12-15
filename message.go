@@ -20,44 +20,32 @@ const (
 	defaultEvent = "message"
 )
 
-// ReceivedMessage pairs an event with the field presence observed by [Reader].
+// ReceivedMessage contains one dispatched event. ID is the effective
+// last-event-ID, including a checkpoint inherited from an earlier block.
+// IDSet reports whether this block contained a valid id field, even if
+// it repeated or reset the previous value.
 type ReceivedMessage struct {
-	Message
-
-	// IDSet reports whether this event block contained a valid id field.
-	// An explicit reset or a repeated ID counts. A standalone control
-	// block affects the effective ID without setting IDSet on a later event.
+	ID    string
 	IDSet bool
+	Event string
+	Data  []byte
 }
 
-// Message is the effective SSE event. [Writer.Write] sends its exact ID.
-//
-// Field semantics follow §9.2.6:
-//
-//   - ID is the effective last-event-ID at dispatch. Received events inherit
-//     it until a valid id field changes it. Writing a Message sets that exact
-//     ID, including the empty string, so forwarding an event preserves a reset.
-//     An ID containing CR, LF, or NUL is invalid on write.
-//
-//   - Event is the event type. On read it defaults to "message" when the stream
-//     omits it. On write, a non-empty Event emits an "event" line; an empty
-//     Event omits it. Writing an Event that contains CR or LF is an error.
-//
-//   - Data is the payload. On read, multiple "data" lines are joined with LF and
-//     the trailing LF is stripped. On write, Data is split on any line ending
-//     into one "data" line each; an empty Data still emits a single "data:" line
-//     so the event is dispatched (an event carrying only a type, e.g. a refresh
-//     signal, is therefore expressible). All fields must contain valid UTF-8
-//     when written; malformed input bytes are rejected.
+// Message describes the fields of one outbound event. A nil ID omits the
+// id field, preserving the receiver's checkpoint. A pointer to an empty
+// string resets it. A non-empty Event sets the event type. Data is split
+// at line endings and always produces at least one data field.
 type Message struct {
-	ID    string
+	ID    *string
 	Event string
 	Data  []byte
 }
 
 func (m Message) validate() error {
-	if err := validateEventID(m.ID); err != nil {
-		return err
+	if m.ID != nil {
+		if err := validateEventID(*m.ID); err != nil {
+			return err
+		}
 	}
 	if !utf8.ValidString(m.Event) {
 		return errors.New("sse: event type is not valid UTF-8")

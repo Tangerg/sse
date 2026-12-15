@@ -112,7 +112,7 @@ func BenchmarkWriter_SmallMessage(b *testing.B) {
 
 func BenchmarkWriter_AllFields(b *testing.B) {
 	msg := Message{
-		ID:    "1",
+		ID:    eventID("1"),
 		Event: "update",
 		Data:  []byte("hello world"),
 	}

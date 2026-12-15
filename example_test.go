@@ -36,7 +36,8 @@ func Example() {
 func ExampleWriter() {
 	var buf bytes.Buffer
 	w := sse.NewWriter(&buf)
-	if err := w.Write(sse.Message{ID: "42", Event: "update", Data: []byte("payload")}); err != nil {
+	id := "42"
+	if err := w.Write(sse.Message{ID: &id, Event: "update", Data: []byte("payload")}); err != nil {
 		fmt.Println("error:", err)
 		return
 	}
@@ -54,7 +55,7 @@ func ExampleWriter_multiline() {
 		return
 	}
 	fmt.Printf("%q", buf.String())
-	// Output: "id:\ndata: first\ndata: second\n\n"
+	// Output: "data: first\ndata: second\n\n"
 }
 
 // ExampleWriter_Comment writes a comment line. Receivers ignore comments; a
@@ -104,7 +105,8 @@ func ExampleReader_Retry() {
 func ExampleNewHTTPWriter() {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := sse.NewHTTPWriter(w)
-		if err := sw.Write(sse.Message{ID: "1", Event: "update", Data: []byte("hello")}); err != nil {
+		id := "1"
+		if err := sw.Write(sse.Message{ID: &id, Event: "update", Data: []byte("hello")}); err != nil {
 			fmt.Println(err)
 		}
 	})

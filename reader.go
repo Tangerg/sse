@@ -26,7 +26,7 @@ type Reader struct {
 	// payload).
 	MaxLineBytes int
 
-	// MaxEventBytes caps the byte length of Message.Data after UTF-8 decoding
+	// MaxEventBytes caps the byte length of ReceivedMessage.Data after UTF-8 decoding
 	// and joining data lines with LF. A value of zero or less means unlimited.
 	MaxEventBytes int
 
@@ -53,7 +53,7 @@ func (r *Reader) LastEventID() string {
 }
 
 func (r *Reader) read() (ReceivedMessage, error) {
-	msg := ReceivedMessage{Message: Message{ID: r.lastEventID}}
+	msg := ReceivedMessage{ID: r.lastEventID}
 	for r.err == nil {
 		line, err := r.lines.readLine(r.MaxLineBytes)
 		if err != nil {

@@ -337,7 +337,7 @@ func TestSpec_Example_FourBlocks(t *testing.T) {
 
 	msgs := requireMessages(t, in, 3)
 
-	want := []Message{
+	want := []ReceivedMessage{
 		{ID: "1", Event: "message", Data: []byte("first event")},
 		{ID: "", Event: "message", Data: []byte("second event")},
 		{ID: "", Event: "message", Data: []byte(" third event")}, // one space preserved
@@ -386,9 +386,9 @@ func TestSpec_WriterRejectsCRLFInIDAndEvent(t *testing.T) {
 		name string
 		msg  Message
 	}{
-		{"id with LF", Message{ID: "1\n2", Data: []byte("x")}},
-		{"id with CR", Message{ID: "1\r2", Data: []byte("x")}},
-		{"id with CRLF", Message{ID: "1\r\n2", Data: []byte("x")}},
+		{"id with LF", Message{ID: eventID("1\n2"), Data: []byte("x")}},
+		{"id with CR", Message{ID: eventID("1\r2"), Data: []byte("x")}},
+		{"id with CRLF", Message{ID: eventID("1\r\n2"), Data: []byte("x")}},
 		{"event with LF", Message{Event: "ev\nent", Data: []byte("x")}},
 		{"event with CR", Message{Event: "ev\rent", Data: []byte("x")}},
 		{"event with CRLF", Message{Event: "ev\r\nent", Data: []byte("x")}},
@@ -420,7 +420,7 @@ func TestSpec_WriterCommentSyntax(t *testing.T) {
 
 func TestSpec_WriterRejectsNULLInID(t *testing.T) {
 	w := NewWriter(&strings.Builder{})
-	if err := w.Write(Message{ID: "bad\x00id", Data: []byte("hello")}); err == nil {
+	if err := w.Write(Message{ID: eventID("bad\x00id"), Data: []byte("hello")}); err == nil {
 		t.Error("expected error for NULL-containing id, got nil")
 	}
 }

@@ -28,8 +28,7 @@ func NewWriter(dst io.Writer) *Writer {
 	return &Writer{dst: dst}
 }
 
-// Write emits one dispatchable event with msg's effective ID, type and data.
-// An empty ID clears the receiver's last event ID. An empty Data still emits
+// Write emits one dispatchable event. An empty Data still emits
 // one data field. A valid frame is sent in one underlying write. Invalid
 // fields are rejected before writing to the stream.
 func (w *Writer) Write(msg Message) error {
@@ -37,7 +36,9 @@ func (w *Writer) Write(msg Message) error {
 		if err := msg.validate(); err != nil {
 			return err
 		}
-		f.field(fieldID, []byte(msg.ID))
+		if msg.ID != nil {
+			f.field(fieldID, []byte(*msg.ID))
+		}
 		if msg.Event != "" {
 			f.field(fieldEvent, []byte(msg.Event))
 		}
