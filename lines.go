@@ -69,7 +69,7 @@ func (r *lineReader) readLine(limit, maxBlock int) ([]byte, error) {
 			r.blockBytes += size
 		}
 		if end > limit-len(line) {
-			return nil, ErrLineTooLong
+			return nil, ErrLineTooLarge
 		}
 		if end < len(chunk) {
 			ending := chunk[end]

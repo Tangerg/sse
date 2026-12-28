@@ -48,9 +48,9 @@ func (w *Writer) Write(msg Message) error {
 	})
 }
 
-// SetLastEventID sets the receiver's reconnection ID without dispatching an
+// WriteLastEventID sets the receiver's reconnection ID without dispatching an
 // event. An empty ID clears it.
-func (w *Writer) SetLastEventID(id string) error {
+func (w *Writer) WriteLastEventID(id string) error {
 	return w.writeFrame(func(f *frame) error {
 		if err := validateEventID(id); err != nil {
 			return err
@@ -60,19 +60,20 @@ func (w *Writer) SetLastEventID(id string) error {
 	})
 }
 
-// Comment emits one comment per line. An empty comment is a bare heartbeat.
-func (w *Writer) Comment(comment string) error {
+// WriteComment emits one comment per line. An empty comment is a bare heartbeat.
+func (w *Writer) WriteComment(comment string) error {
 	return w.writeFrame(func(f *frame) error {
 		if !utf8.ValidString(comment) {
 			return errors.New("sse: comment is not valid UTF-8")
 		}
-		f.lines(commentField, []byte(comment))
+		f.lines(fieldComment, []byte(comment))
 		return nil
 	})
 }
 
-// Encoders validate before appending. WriteTo drains the frame in one write
-// and detects short writes, so only a complete write triggers a flush.
+// writeFrame sends one encoded frame in a single write. WriteTo detects short
+// writes, so only a complete frame is flushed. encode must validate before it
+// appends, because the next frame would carry the bytes of a rejected one.
 func (w *Writer) writeFrame(encode func(*frame) error) error {
 	if w.err != nil {
 		return w.err

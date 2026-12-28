@@ -12,10 +12,11 @@
 // as soon as its line is read. The caller controls connection lifetime and
 // reconnection.
 //
-// [Writer.Write] sends one event with an optional id field. [Writer.Comment],
-// [Writer.Retry], and [Writer.SetLastEventID] send heartbeats or change reconnection
-// state without dispatching an event. [NewHTTPWriter] flushes each complete
-// frame. A transport failure ends that writer's stream.
+// [Writer.Write] sends one event with an optional id field.
+// [Writer.WriteComment], [Writer.WriteRetry], and [Writer.WriteLastEventID]
+// send heartbeats or change reconnection state without dispatching an event.
+// [NewHTTPWriter] flushes each complete frame. A transport failure ends that
+// writer's stream.
 //
 // [WHATWG HTML Living Standard]: https://html.spec.whatwg.org/multipage/server-sent-events.html
 package sse

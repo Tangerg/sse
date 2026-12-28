@@ -12,9 +12,9 @@ var (
 	// ErrBlockTooLarge means one event block exceeds [Reader.MaxBlockBytes].
 	ErrBlockTooLarge = errors.New("sse: block exceeds MaxBlockBytes")
 	// ErrEventTooLarge means the decoded payload exceeds [Reader.MaxEventBytes].
-	ErrEventTooLarge = errors.New("sse: event too large")
-	// ErrLineTooLong means a wire line exceeds [Reader.MaxLineBytes].
-	ErrLineTooLong = errors.New("sse: line exceeds MaxLineBytes")
+	ErrEventTooLarge = errors.New("sse: event exceeds MaxEventBytes")
+	// ErrLineTooLarge means a wire line exceeds [Reader.MaxLineBytes].
+	ErrLineTooLarge = errors.New("sse: line exceeds MaxLineBytes")
 )
 
 // Reader parses an SSE event stream and tracks its reconnection state.
@@ -23,13 +23,13 @@ var (
 type Reader struct {
 	// MaxLineBytes caps the size in bytes of a single line (one field), excluding
 	// its CR/LF terminator. A value of zero or less uses the 64 KiB default. A
-	// change between events takes effect on the next line.
-	// Raise it when a single data field may exceed 64 KiB (e.g. a large JSON
-	// payload).
+	// change between events takes effect on the next line. Raise it when a single
+	// data field may exceed 64 KiB (e.g. a large JSON payload).
 	MaxLineBytes int
 
-	// MaxEventBytes caps the byte length of ReceivedMessage.Data after UTF-8 decoding
-	// and joining data lines with LF. A value of zero or less means unlimited.
+	// MaxEventBytes caps the byte length of ReceivedMessage.Data after UTF-8
+	// decoding and joining data lines with LF. A value of zero or less means
+	// unlimited.
 	MaxEventBytes int
 
 	// MaxBlockBytes caps the wire bytes from the first field through the
@@ -105,12 +105,14 @@ func (r *Reader) read() (ReceivedMessage, error) {
 // event available to a later iteration. Closing the underlying stream can
 // interrupt a blocked read.
 //
-// Clean EOF ends iteration. On failure, the iterator yields a zero ReceivedMessage and
-// the error, then stops. Later iterations report the same error.
+// Clean EOF ends iteration. On failure, the iterator yields a zero
+// ReceivedMessage and the error, then stops. Later iterations report the same
+// error.
 func (r *Reader) Messages() iter.Seq2[ReceivedMessage, error] {
 	return func(yield func(ReceivedMessage, error) bool) {
 		for {
 			msg, err := r.read()
+			// Only io.EOF itself is a clean end. An error wrapping it is a failure.
 			if err == io.EOF {
 				return
 			}

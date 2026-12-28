@@ -34,10 +34,10 @@ func FuzzReader(f *testing.F) {
 				t.Fatal(err)
 			}
 			if !utf8.ValidString(msg.ID) || !utf8.ValidString(msg.Event) || !utf8.Valid(msg.Data) {
-				t.Fatalf("malformed UTF-8 in decoded message: %+v", msg)
+				t.Fatalf("decoded %s, want valid UTF-8", describe([]ReceivedMessage{msg}))
 			}
 			if msg.Event == "" || msg.ID != r.LastEventID() {
-				t.Fatalf("dispatched %+v with last ID %q", msg, r.LastEventID())
+				t.Fatalf("dispatched %s with last ID %q, want a type and the last ID", describe([]ReceivedMessage{msg}), r.LastEventID())
 			}
 		}
 	})
@@ -85,11 +85,13 @@ func FuzzChunking(f *testing.F) {
 		want, wantErr := collectMessages(whole)
 		got, gotErr := collectMessages(split)
 		if !errors.Is(gotErr, wantErr) || !reflect.DeepEqual(got, want) {
-			t.Fatalf("whole: %+v, %v; chunk size %d: %+v, %v", want, wantErr, chunk, got, gotErr)
+			t.Fatalf("chunk size %d: got %s, %v, want %s, %v", chunk, describe(got), gotErr, describe(want), wantErr)
 		}
-		if split.LastEventID() != whole.LastEventID() || split.RetryMilliseconds() != whole.RetryMilliseconds() {
-			t.Errorf("whole: ID %q, retry %q; chunk size %d: ID %q, retry %q",
-				whole.LastEventID(), whole.RetryMilliseconds(), chunk, split.LastEventID(), split.RetryMilliseconds())
+		wantRetry, _ := whole.RetryMilliseconds()
+		gotRetry, _ := split.RetryMilliseconds()
+		if split.LastEventID() != whole.LastEventID() || gotRetry != wantRetry {
+			t.Errorf("chunk size %d: ID %q, retry %q, want ID %q, retry %q",
+				chunk, split.LastEventID(), gotRetry, whole.LastEventID(), wantRetry)
 		}
 	})
 }

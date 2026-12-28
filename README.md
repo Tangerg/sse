@@ -63,7 +63,7 @@ that wraps the `ResponseWriter`.
 ```go
 sw := sse.NewWriter(w)
 
-if err := sw.Retry(5 * time.Second); err != nil {
+if err := sw.WriteRetry(5 * time.Second); err != nil {
     return err
 }
 return sw.Write(sse.Message{
@@ -82,14 +82,14 @@ stream. Further calls return the same error.
 Omit `Message.ID` to inherit the current checkpoint. Use `ID: &id` to
 send a specific value. An explicit empty string resets the checkpoint.
 
-`Retry` and `SetLastEventID` can update a client's reconnection state without
-dispatching an event. An empty ID clears the reconnection point.
+`WriteRetry` and `WriteLastEventID` can update a client's reconnection state
+without dispatching an event. An empty ID clears the reconnection point.
 
 ```go
-if err := sw.Retry(10 * time.Second); err != nil {
+if err := sw.WriteRetry(10 * time.Second); err != nil {
     return err
 }
-return sw.SetLastEventID("checkpoint-42")
+return sw.WriteLastEventID("checkpoint-42")
 ```
 
 ## Reading
@@ -115,10 +115,11 @@ for msg, err := range sr.Messages() {
 ```
 
 A clean end of stream ends the loop without an error; malformed UTF-8 is decoded
-as `U+FFFD` per the Encoding Standard. A non-nil error means an I/O failure,
-`ErrLineTooLong`, or `ErrEventTooLarge` (both matchable with `errors.Is`). There
-is no context parameter: to interrupt a read blocked on a stalled connection,
-close `resp.Body`; to stop consuming, break out of the loop.
+as `U+FFFD` per the Encoding Standard. A non-nil error means an I/O failure or an
+exceeded limit: `ErrLineTooLarge`, `ErrEventTooLarge`, or `ErrBlockTooLarge` (all
+matchable with `errors.Is`). There is no context parameter: to interrupt a read
+blocked on a stalled connection, close `resp.Body`; to stop consuming, break out
+of the loop.
 
 The `ID` of each `ReceivedMessage` is the effective
 reconnection ID. Check `msg.IDSet` when the application requires an ID in
@@ -132,8 +133,8 @@ After the loop ends, `LastEventID()` and `Retry()` report the reconnection
 state. An ID takes effect at a blank line, including in a standalone frame.
 A retry takes effect at its line ending. An unterminated final field is discarded.
 `Retry()` returns the largest Go duration if the delay exceeds that range.
-A relay can forward the exact digits, including leading zeros, with
-`sw.RetryMilliseconds(sr.RetryMilliseconds())` after a delay has been received.
+A relay can forward the exact digits, including leading zeros, by passing the
+text from `sr.RetryMilliseconds()` to `sw.WriteRetryMilliseconds`.
 
 ```go
 if id := sr.LastEventID(); id != "" {
@@ -169,7 +170,7 @@ sr := sse.NewReader(r)
 sr.MaxLineBytes = 512 * 1024 // 512 KiB per line
 ```
 
-A line exceeding the limit makes `Messages` yield a non-nil error. For untrusted
+A line exceeding the limit makes `Messages` yield `ErrLineTooLarge`. For untrusted
 streams, set `MaxEventBytes` to cap the byte length of `ReceivedMessage.Data`, including
 UTF-8 replacement characters and the newlines between data fields. A payload
 at the limit is accepted. A larger payload yields `ErrEventTooLarge`.

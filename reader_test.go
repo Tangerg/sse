@@ -1,9 +1,11 @@
 package sse
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"io"
-	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,7 +31,7 @@ func TestReaderDispatchesBeforeNextRead(t *testing.T) {
 	}))
 	for msg, err := range NewReader(src).Messages() {
 		if err != nil || string(msg.Data) != "live" {
-			t.Fatalf("got %q, %v", msg.Data, err)
+			t.Fatalf("got %q, %v, want %q", msg.Data, err, "live")
 		}
 		return
 	}
@@ -49,14 +51,14 @@ func TestReaderPreservesTransportError(t *testing.T) {
 			}))
 			msgs, err := collectMessages(r)
 			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				t.Fatalf("error = %v, want unexpected EOF", err)
+				t.Fatalf("Messages() error = %v, want %v", err, io.ErrUnexpectedEOF)
 			}
 			if strings.HasPrefix(input, "retry:") {
 				if len(msgs) != 1 || string(msgs[0].Data) != "ok" {
-					t.Fatalf("completed events = %v", msgs)
+					t.Fatalf("completed events = %s, want one with data %q", describe(msgs), "ok")
 				}
 				if d, ok := r.Retry(); !ok || d != 1500*time.Millisecond {
-					t.Errorf("truncated field changed Retry() to (%v, %v)", d, ok)
+					t.Errorf("Retry() after a truncated field = (%v, %v), want (1.5s, true)", d, ok)
 				}
 			}
 		})
@@ -68,14 +70,14 @@ func TestReaderLineLimitBetweenEvents(t *testing.T) {
 	r.MaxLineBytes = len("data:a")
 	for msg, err := range r.Messages() {
 		if err != nil || string(msg.Data) != "a" {
-			t.Fatalf("first event = %q, %v", msg.Data, err)
+			t.Fatalf("first event = %q, %v, want %q", msg.Data, err, "a")
 		}
 		break
 	}
 	r.MaxLineBytes = len("data:longer")
 	msgs, err := collectMessages(r)
 	if err != nil || len(msgs) != 1 || string(msgs[0].Data) != "longer" {
-		t.Fatalf("after raising limit: got %v, %v", msgs, err)
+		t.Fatalf("after raising the limit: got %s, %v, want one event with data %q", describe(msgs), err, "longer")
 	}
 }
 
@@ -83,11 +85,11 @@ func TestReaderMessagesOwnTheirData(t *testing.T) {
 	r := NewReader(strings.NewReader("data: first\n\ndata: later\n\n"))
 	msgs, err := collectMessages(r)
 	if err != nil || len(msgs) != 2 {
-		t.Fatalf("got %v, %v", msgs, err)
+		t.Fatalf("got %s, %v, want 2 messages", describe(msgs), err)
 	}
 	msgs[1].Data[0] = 'L'
 	if got := string(msgs[0].Data); got != "first" {
-		t.Errorf("first payload changed to %q", got)
+		t.Errorf("first payload = %q after editing the second, want %q", got, "first")
 	}
 }
 
@@ -98,7 +100,7 @@ func requireMessages(t *testing.T, input string, count int) []ReceivedMessage {
 		t.Fatalf("reading %q: %v", input, err)
 	}
 	if len(msgs) != count {
-		t.Fatalf("reading %q yielded %d messages, want %d: %v", input, len(msgs), count, msgs)
+		t.Fatalf("reading %q yielded %s, want %d messages", input, describe(msgs), count)
 	}
 	return msgs
 }
@@ -109,14 +111,14 @@ func TestDecodeUTF8(t *testing.T) {
 		in   []byte
 		want string
 	}{
-		{"valid fast path", []byte("hello 世界"), "hello 世界"},
-		{"valid widths after malformed byte", []byte{0xff, 'A', 0xc2, 0xa2, 0xe1, 0x80, 0x80, 0xf1, 0x80, 0x80, 0x80}, "�A¢က\U00040000"},
-		{"E0 lower boundary", []byte{0xe0, 0x80, 0x80}, "���"},
-		{"ED upper boundary", []byte{0xed, 0xa0, 0x80}, "���"},
-		{"F0 lower boundary", []byte{0xf0, 0x80, 0x80, 0x80}, "����"},
-		{"F4 upper boundary", []byte{0xf4, 0x90, 0x80, 0x80}, "����"},
-		{"continuation error reprocesses byte", []byte{0xe1, 0x80, 'A'}, "�A"},
-		{"truncated sequence at EOF", []byte{0xf1, 0x80, 0x80}, "�"},
+		{"valid", []byte("hello 世界"), "hello 世界"},
+		{"valid_widths_after_malformed_byte", []byte{0xff, 'A', 0xc2, 0xa2, 0xe1, 0x80, 0x80, 0xf1, 0x80, 0x80, 0x80}, "�A¢က\U00040000"},
+		{"E0_lower_boundary", []byte{0xe0, 0x80, 0x80}, "���"},
+		{"ED_upper_boundary", []byte{0xed, 0xa0, 0x80}, "���"},
+		{"F0_lower_boundary", []byte{0xf0, 0x80, 0x80, 0x80}, "����"},
+		{"F4_upper_boundary", []byte{0xf4, 0x90, 0x80, 0x80}, "����"},
+		{"continuation_error_reprocesses_byte", []byte{0xe1, 0x80, 'A'}, "�A"},
+		{"truncated_at_EOF", []byte{0xf1, 0x80, 0x80}, "�"},
 	}
 
 	for _, tt := range tests {
@@ -128,124 +130,77 @@ func TestDecodeUTF8(t *testing.T) {
 	}
 }
 
-func TestNewReader(t *testing.T) {
-	t.Run("nil reader panics", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("expected panic, got none")
-			}
-		}()
-		NewReader(nil)
-	})
+func TestNilArgumentsPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func()
+	}{
+		{"NewReader", func() { NewReader(nil) }},
+		{"NewWriter", func() { NewWriter(nil) }},
+		{"NewHTTPReader", func() { NewHTTPReader(nil) }},
+		{"NewHTTPReader_Body", func() { NewHTTPReader(&http.Response{StatusCode: http.StatusOK}) }},
+		{"NewHTTPWriter", func() { NewHTTPWriter(nil) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s with a nil argument returned, want panic", tc.name)
+				}
+			}()
+			tc.call()
+		})
+	}
+}
 
-	t.Run("valid reader", func(t *testing.T) {
-		r := NewReader(strings.NewReader(""))
-		if r == nil {
-			t.Error("expected non-nil Reader")
-		}
-	})
+func TestReaderYieldsInitialReadError(t *testing.T) {
+	want := errors.New("read failed")
+	if _, err := collectMessages(NewReader(errorReader{err: want})); !errors.Is(err, want) {
+		t.Errorf("Messages() error = %v, want %v", err, want)
+	}
+}
 
-	t.Run("reads messages", func(t *testing.T) {
-		r := NewReader(strings.NewReader("data: hello\n\n"))
-		var msgs []ReceivedMessage
-		for msg, err := range r.Messages() {
-			if err != nil {
-				t.Fatal(err)
-			}
-			msgs = append(msgs, msg)
-		}
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
-			t.Errorf("unexpected messages: %v", msgs)
-		}
-	})
-
-	t.Run("initial read error is yielded", func(t *testing.T) {
-		want := errors.New("read failed")
-		r := NewReader(errorReader{err: want})
-		var got error
-		for _, err := range r.Messages() {
-			got = err
-		}
-		if !errors.Is(got, want) {
-			t.Fatalf("error = %v, want wrapped %v", got, want)
-		}
-	})
+func TestReaderReportsWrappedEOF(t *testing.T) {
+	wrapped := fmt.Errorf("connection lost: %w", io.EOF)
+	if _, err := collectMessages(NewReader(errorReader{err: wrapped})); !errors.Is(err, wrapped) {
+		t.Errorf("Messages() error = %v, want %v", err, wrapped)
+	}
 }
 
 func TestReaderMaxLineBytes(t *testing.T) {
-	large := strings.Repeat("x", 128*1024)
-	input := "data: " + large + "\n\n"
-
-	for name, ending := range map[string]string{
-		"LF":   "\n",
-		"CR":   "\r",
-		"CRLF": "\r\n",
+	const limit = 16
+	atLimit := "data: " + strings.Repeat("x", limit-len("data: "))
+	aboveDefault := "data: " + strings.Repeat("x", 128*1024)
+	for _, tc := range []struct {
+		name         string
+		line         string
+		ending       string
+		maxLineBytes int
+		wantErr      error
+	}{
+		{"exact_limit_LF", atLimit, "\n", limit, nil},
+		{"exact_limit_CR", atLimit, "\r", limit, nil},
+		{"exact_limit_CRLF", atLimit, "\r\n", limit, nil},
+		{"one_byte_over", atLimit + "x", "\n", limit, ErrLineTooLarge},
+		{"zero_uses_default", "data: hello", "\n", 0, nil},
+		{"above_default", aboveDefault, "\n", 0, ErrLineTooLarge},
+		{"raised_limit", aboveDefault, "\n", 256 * 1024, nil},
 	} {
-		t.Run("exact limit with "+name, func(t *testing.T) {
-			const max = 16
-			data := strings.Repeat("x", max-len("data: "))
-			r := NewReader(strings.NewReader("data: " + data + ending + ending))
-			r.MaxLineBytes = max
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewReader(strings.NewReader(tc.line + tc.ending + tc.ending))
+			r.MaxLineBytes = tc.maxLineBytes
 			msgs, err := collectMessages(r)
-			if err != nil {
-				t.Fatalf("line at exact limit: %v", err)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || len(msgs) != 0 {
+					t.Fatalf("got %d messages, error %v, want only %v", len(msgs), err, tc.wantErr)
+				}
+				return
 			}
-			if len(msgs) != 1 || string(msgs[0].Data) != data {
-				t.Errorf("got %v, want one message with data=%q", msgs, data)
+			want := strings.TrimPrefix(tc.line, "data: ")
+			if err != nil || len(msgs) != 1 || string(msgs[0].Data) != want {
+				t.Errorf("got %d messages, error %v, want one message with the %d-byte payload", len(msgs), err, len(want))
 			}
 		})
 	}
-
-	t.Run("one byte over limit fails", func(t *testing.T) {
-		const max = 16
-		data := strings.Repeat("x", max-len("data: ")+1)
-		r := NewReader(strings.NewReader("data: " + data + "\n\n"))
-		r.MaxLineBytes = max
-		if _, err := collectMessages(r); !errors.Is(err, ErrLineTooLong) {
-			t.Fatalf("error = %v, want ErrLineTooLong", err)
-		}
-	})
-
-	t.Run("default limit rejects oversized line", func(t *testing.T) {
-		r := NewReader(strings.NewReader(input))
-		var gotErr error
-		for _, err := range r.Messages() {
-			gotErr = err
-		}
-		if !errors.Is(gotErr, ErrLineTooLong) {
-			t.Errorf("error = %v, want ErrLineTooLong", gotErr)
-		}
-	})
-
-	t.Run("raised limit accepts large line", func(t *testing.T) {
-		r := NewReader(strings.NewReader(input))
-		r.MaxLineBytes = 256 * 1024
-		var msgs []ReceivedMessage
-		for msg, err := range r.Messages() {
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			msgs = append(msgs, msg)
-		}
-		if len(msgs) != 1 {
-			t.Fatalf("got %d messages, want 1", len(msgs))
-		}
-		if string(msgs[0].Data) != large {
-			t.Errorf("data length = %d, want %d", len(msgs[0].Data), len(large))
-		}
-	})
-
-	t.Run("zero falls back to default", func(t *testing.T) {
-		r := NewReader(strings.NewReader("data: hello\n\n"))
-		r.MaxLineBytes = 0
-		msgs, err := collectMessages(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(msgs) != 1 || string(msgs[0].Data) != "hello" {
-			t.Errorf("unexpected messages: %v", msgs)
-		}
-	})
 }
 
 func collectMessages(r *Reader) ([]ReceivedMessage, error) {
@@ -272,7 +227,7 @@ func TestReaderMessagesCalledTwice(t *testing.T) {
 
 	second, err := collectMessages(r)
 	if err != nil {
-		t.Fatalf("second call: unexpected error: %v", err)
+		t.Fatalf("second call: %v", err)
 	}
 	if len(second) != 0 {
 		t.Errorf("second call: got %d messages, want 0", len(second))
@@ -320,158 +275,57 @@ func TestReaderReadPrimitiveSharesPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(msgs) != 1 || string(msgs[0].Data) != "second" {
-		t.Errorf("Messages after read = %v, want only second event", msgs)
+		t.Errorf("Messages() after read = %s, want only the second event", describe(msgs))
 	}
 }
 
 func TestReaderMessages(t *testing.T) {
-	t.Run("basic data field", func(t *testing.T) {
-		msgs := requireMessages(t, "data: hello\n\n", 1)
-		if string(msgs[0].Data) != "hello" {
-			t.Fatalf("got %v, want one message with data=hello", msgs)
-		}
-	})
-
-	t.Run("default event type is message", func(t *testing.T) {
-		msgs := requireMessages(t, "data: hello\n\n", 1)
-		if msgs[0].Event != defaultEvent {
-			t.Errorf("event = %q, want %q", msgs[0].Event, defaultEvent)
-		}
-	})
-
-	t.Run("named event field", func(t *testing.T) {
-		msgs := requireMessages(t, "event: update\ndata: hello\n\n", 1)
-		if msgs[0].Event != "update" {
-			t.Errorf("event = %q, want %q", msgs[0].Event, "update")
-		}
-	})
-
-	t.Run("id field", func(t *testing.T) {
-		msgs := requireMessages(t, "id: 42\ndata: hello\n\n", 1)
-		if msgs[0].ID != "42" {
-			t.Errorf("id = %q, want %q", msgs[0].ID, "42")
-		}
-	})
-
-	t.Run("id persists across events", func(t *testing.T) {
-		msgs := requireMessages(t, "id: 1\ndata: first\n\ndata: second\n\n", 2)
-		if msgs[1].ID != "1" {
-			t.Errorf("second event id = %q, want %q", msgs[1].ID, "1")
-		}
-	})
-
-	t.Run("id containing null is ignored", func(t *testing.T) {
-		msgs := requireMessages(t, "id: bad\x00id\ndata: hello\n\n", 1)
-		if msgs[0].ID != "" {
-			t.Errorf("id = %q, want empty (null-containing id must be ignored)", msgs[0].ID)
-		}
-	})
-
-	t.Run("retry field parsed as milliseconds", func(t *testing.T) {
-		r := NewReader(strings.NewReader("retry: 3000\ndata: hello\n\n"))
-		if _, err := collectMessages(r); err != nil {
-			t.Fatal(err)
-		}
-		if retry, ok := r.Retry(); !ok || retry != 3*time.Second {
-			t.Errorf("Retry() = (%v, %v), want (3s, true)", retry, ok)
-		}
-	})
-
-	t.Run("retry with non-digit characters is ignored", func(t *testing.T) {
-		r := NewReader(strings.NewReader("retry: 3s\ndata: hello\n\n"))
-		if _, err := collectMessages(r); err != nil {
-			t.Fatal(err)
-		}
-		if retry, ok := r.Retry(); ok {
-			t.Errorf("Retry() = (%v, %v), want (_, false)", retry, ok)
-		}
-	})
-
-	t.Run("overflowing retry is clamped, not wrapped", func(t *testing.T) {
-		// A value far beyond int64 nanoseconds must not become negative.
-		huge := strings.Repeat("9", 25)
-		r := NewReader(strings.NewReader("retry: " + huge + "\ndata: hello\n\n"))
-		if _, err := collectMessages(r); err != nil {
-			t.Fatal(err)
-		}
-		if retry, ok := r.Retry(); !ok || retry != time.Duration(math.MaxInt64) {
-			t.Errorf("Retry() = (%v, %v), want (%v, true)", retry, ok, time.Duration(math.MaxInt64))
-		}
-	})
-
-	t.Run("retry duration boundary", func(t *testing.T) {
-		tests := []struct {
-			name string
-			ms   uint64
-			want time.Duration
-		}{
-			{"largest whole-millisecond duration", maxRetryMS, time.Duration(maxRetryMS) * time.Millisecond},
-			{"one millisecond over duration range", maxRetryMS + 1, time.Duration(math.MaxInt64)},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				r := NewReader(strings.NewReader("retry: " + strconv.FormatUint(tt.ms, 10) + "\n"))
-				if _, err := collectMessages(r); err != nil {
-					t.Fatal(err)
-				}
-				if got, ok := r.Retry(); !ok || got != tt.want {
-					t.Errorf("Retry() = (%v, %v), want (%v, true)", got, ok, tt.want)
-				}
-			})
-		}
-	})
-
-	t.Run("comment lines are ignored", func(t *testing.T) {
-		msgs := requireMessages(t, ": this is a comment\ndata: hello\n\n", 1)
-		if string(msgs[0].Data) != "hello" {
-			t.Errorf("got %v, want one message with data=hello", msgs)
-		}
-	})
-
-	t.Run("empty data buffer suppresses dispatch", func(t *testing.T) {
-		requireMessages(t, "event: ping\n\n", 0)
-	})
-
-	t.Run("incomplete event at EOF is discarded", func(t *testing.T) {
-		requireMessages(t, "data: hello", 0)
-	})
-
-	t.Run("multi-line data joined with newlines", func(t *testing.T) {
-		msgs := requireMessages(t, "data: line1\ndata: line2\ndata: line3\n\n", 1)
-		if want := "line1\nline2\nline3"; string(msgs[0].Data) != want {
-			t.Errorf("data = %q, want %q", msgs[0].Data, want)
-		}
-	})
-
-	t.Run("BOM at start of stream is stripped", func(t *testing.T) {
-		msgs := requireMessages(t, "\uFEFFdata: hello\n\n", 1)
-		if string(msgs[0].Data) != "hello" {
-			t.Errorf("got %v, want one message with data=hello", msgs)
-		}
-	})
-
-	t.Run("CRLF line endings accepted", func(t *testing.T) {
-		msgs := requireMessages(t, "data: hello\r\n\r\n", 1)
-		if string(msgs[0].Data) != "hello" {
-			t.Errorf("got %v, want one message with data=hello", msgs)
-		}
-	})
-
-	t.Run("CR-only line endings accepted", func(t *testing.T) {
-		msgs := requireMessages(t, "data: hello\r\r", 1)
-		if string(msgs[0].Data) != "hello" {
-			t.Errorf("got %v, want one message with data=hello", msgs)
-		}
-	})
-
-	t.Run("multiple sequential events", func(t *testing.T) {
-		msgs := requireMessages(t, "data: a\n\ndata: b\n\ndata: c\n\n", 3)
-		for i, want := range []string{"a", "b", "c"} {
-			if string(msgs[i].Data) != want {
-				t.Errorf("msgs[%d].Data = %q, want %q", i, msgs[i].Data, want)
+	hello := []ReceivedMessage{{Event: "message", Data: []byte("hello")}}
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  []ReceivedMessage
+	}{
+		{"default_event_type", "data: hello\n\n", hello},
+		{"named_event", "event: update\ndata: hello\n\n", []ReceivedMessage{{Event: "update", Data: []byte("hello")}}},
+		{"id", "id: 42\ndata: hello\n\n", []ReceivedMessage{{ID: "42", IDSet: true, Event: "message", Data: []byte("hello")}}},
+		{"id_persists", "id: 1\ndata: first\n\ndata: second\n\n", []ReceivedMessage{
+			{ID: "1", IDSet: true, Event: "message", Data: []byte("first")},
+			{ID: "1", Event: "message", Data: []byte("second")},
+		}},
+		{"id_with_NUL_ignored", "id: bad\x00id\ndata: hello\n\n", hello},
+		{"comment_ignored", ": this is a comment\ndata: hello\n\n", hello},
+		{"no_data_no_dispatch", "event: ping\n\n", nil},
+		{"incomplete_event_at_EOF", "data: hello", nil},
+		{"multiline_data", "data: line1\ndata: line2\ndata: line3\n\n", []ReceivedMessage{{Event: "message", Data: []byte("line1\nline2\nline3")}}},
+		{"BOM", "\uFEFFdata: hello\n\n", hello},
+		{"CRLF", "data: hello\r\n\r\n", hello},
+		{"CR", "data: hello\r\r", hello},
+		{"several_events", "data: a\n\ndata: b\n\ndata: c\n\n", []ReceivedMessage{
+			{Event: "message", Data: []byte("a")},
+			{Event: "message", Data: []byte("b")},
+			{Event: "message", Data: []byte("c")},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs, err := collectMessages(NewReader(strings.NewReader(tc.input)))
+			if err != nil {
+				t.Fatalf("reading %q: %v", tc.input, err)
 			}
-		}
-	})
+			if got, want := describe(msgs), describe(tc.want); got != want {
+				t.Errorf("reading %q yielded %s, want %s", tc.input, got, want)
+			}
+		})
+	}
+}
+
+// describe renders payloads as text, which %v prints as byte values.
+func describe(msgs []ReceivedMessage) string {
+	var b strings.Builder
+	for _, msg := range msgs {
+		fmt.Fprintf(&b, "{ID:%q IDSet:%t Event:%q Data:%q}", msg.ID, msg.IDSet, msg.Event, msg.Data)
+	}
+	return cmp.Or(b.String(), "no messages")
 }
 
 func TestEventIDPresenceIsLocalToTheDispatchedBlock(t *testing.T) {
@@ -486,7 +340,7 @@ func TestEventIDPresenceIsLocalToTheDispatchedBlock(t *testing.T) {
 	}{{"checkpoint", false}, {"checkpoint", true}, {"checkpoint", false}, {"", true}, {"", false}}
 	for i, msg := range requireMessages(t, input, len(want)) {
 		if msg.ID != want[i].id || msg.IDSet != want[i].set {
-			t.Errorf("%s: effective ID %q, IDSet %t, want %+v", msg.Data, msg.ID, msg.IDSet, want[i])
+			t.Errorf("%s: ID %q, IDSet %t, want %+v", msg.Data, msg.ID, msg.IDSet, want[i])
 		}
 	}
 }
@@ -495,24 +349,31 @@ func TestReconnectKeepsCommittedState(t *testing.T) {
 	r := NewReader(strings.NewReader("id: previous\nretry: 25\n\nid: partial\ndata: incomplete\n"))
 	r.MaxBlockBytes = 64
 	if messages, err := collectMessages(r); err != nil || len(messages) != 0 {
-		t.Fatalf("unfinished event: %v, %v", messages, err)
+		t.Fatalf("unfinished event: got %s, %v, want no messages", describe(messages), err)
 	}
 	r.Reconnect(strings.NewReader(": heartbeat\n\n"))
-	if _, err := collectMessages(r); err != nil || r.LastEventID() != "previous" || r.RetryMilliseconds() != "25" {
-		t.Fatalf("after heartbeat: id=%q retry=%q err=%v", r.LastEventID(), r.RetryMilliseconds(), err)
+	if _, err := collectMessages(r); err != nil {
+		t.Fatalf("after heartbeat: %v", err)
+	}
+	if retry, _ := r.RetryMilliseconds(); r.LastEventID() != "previous" || retry != "25" {
+		t.Fatalf("after heartbeat: ID %q, retry %q, want %q, %q", r.LastEventID(), retry, "previous", "25")
 	}
 	r.Reconnect(strings.NewReader("data: resumed\n\nid:\n\n"))
 	events, err := collectMessages(r)
-	if err != nil || len(events) != 1 || events[0].ID != "previous" || events[0].IDSet || string(events[0].Data) != "resumed" || r.LastEventID() != "" {
-		t.Fatalf("resumption: %v, id=%q, err=%v", events, r.LastEventID(), err)
+	if err != nil {
+		t.Fatalf("resumption: %v", err)
+	}
+	want := []ReceivedMessage{{ID: "previous", Event: "message", Data: []byte("resumed")}}
+	if describe(events) != describe(want) || r.LastEventID() != "" {
+		t.Fatalf("resumption: got %s, last ID %q, want %s, last ID %q", describe(events), r.LastEventID(), describe(want), "")
 	}
 	r.Reconnect(strings.NewReader(strings.Repeat(":\n", 33)))
 	if _, err := collectMessages(r); !errors.Is(err, ErrBlockTooLarge) {
-		t.Fatalf("unbounded comments: %v", err)
+		t.Fatalf("unbounded comments: got error %v, want %v", err, ErrBlockTooLarge)
 	}
 	r.Reconnect(strings.NewReader("data: next\n\n"))
 	if events, err := collectMessages(r); err != nil || len(events) != 1 || events[0].ID != "" {
-		t.Fatalf("after reset: %v, %v", events, err)
+		t.Fatalf("after reset: got %s, %v, want one event without an ID", describe(events), err)
 	}
 }
 
@@ -520,7 +381,7 @@ func TestReaderWireBlockBudget(t *testing.T) {
 	partial := NewReader(strings.NewReader(":\r\n"))
 	partial.MaxBlockBytes = 2
 	if _, err := collectMessages(partial); !errors.Is(err, ErrBlockTooLarge) {
-		t.Fatalf("oversized CRLF field at EOF: %v", err)
+		t.Fatalf("oversized CRLF field at EOF: got error %v, want %v", err, ErrBlockTooLarge)
 	}
 	for _, lineEnd := range []string{"\n", "\r", "\r\n"} {
 		block := strings.Join([]string{": note", "other: field", "id: x", "data: a", "", ""}, lineEnd)
@@ -530,12 +391,12 @@ func TestReaderWireBlockBudget(t *testing.T) {
 			r.MaxBlockBytes--
 		}
 		if events, err := collectMessages(r); err != nil || len(events) != 2 {
-			t.Fatalf("%q: %v, %v", lineEnd, events, err)
+			t.Fatalf("ending %q at the limit: got %s, %v, want 2 messages", lineEnd, describe(events), err)
 		}
 		r.MaxBlockBytes--
 		r.Reconnect(strings.NewReader(block))
 		if events, err := collectMessages(r); len(events) != 0 || !errors.Is(err, ErrBlockTooLarge) {
-			t.Fatalf("%q: %v, %v", lineEnd, events, err)
+			t.Fatalf("ending %q over the limit: got %s, %v, want only %v", lineEnd, describe(events), err, ErrBlockTooLarge)
 		}
 	}
 }

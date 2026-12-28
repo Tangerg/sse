@@ -6,6 +6,31 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+### Breaking changes
+
+Every `Writer` method that sends a frame is now named after writing, and the
+reader reports a missing delay explicitly.
+
+| v0.4.0 | v0.5.0 |
+| --- | --- |
+| `Writer.Comment` | `Writer.WriteComment` |
+| `Writer.Retry` | `Writer.WriteRetry` |
+| `Writer.RetryMilliseconds` | `Writer.WriteRetryMilliseconds` |
+| `Writer.SetLastEventID` | `Writer.WriteLastEventID` |
+| `Reader.RetryMilliseconds() string` | `Reader.RetryMilliseconds() (string, bool)` |
+| `ErrLineTooLong` | `ErrLineTooLarge` |
+
+- `NewHTTPReader` panics when the response or its body is nil, as the other
+  constructors do. It still returns an error for a status or `Content-Type`
+  that the server got wrong.
+- The text of `ErrEventTooLarge` now names `MaxEventBytes`, the limit that was
+  exceeded.
+
+The wire format is unchanged. Upgrade with
+`go get github.com/Tangerg/sse@v0.5.0`.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
@@ -210,7 +235,8 @@ Initial release.
 
 [0.0.2]: https://github.com/Tangerg/sse/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Tangerg/sse/releases/tag/v0.0.1
-[Unreleased]: https://github.com/Tangerg/sse/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Tangerg/sse/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Tangerg/sse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Tangerg/sse/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Tangerg/sse/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Tangerg/sse/compare/v0.1.0...v0.2.0

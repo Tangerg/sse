@@ -158,13 +158,13 @@ func BenchmarkWriter_LargeData(b *testing.B) {
 	b.SetBytes(int64(buf.Len()))
 }
 
-func BenchmarkWriter_Comment(b *testing.B) {
+func BenchmarkWriter_WriteComment(b *testing.B) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
 	b.ReportAllocs()
 	for range b.N {
 		buf.Reset()
-		if err := w.Comment("heartbeat"); err != nil {
+		if err := w.WriteComment("heartbeat"); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -12,7 +12,7 @@ const (
 	space = ' '
 	nul   = '\x00'
 
-	commentField = ""
+	fieldComment = ""
 	fieldID      = "id"
 	fieldEvent   = "event"
 	fieldData    = "data"

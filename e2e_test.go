@@ -110,7 +110,7 @@ func TestE2E_MultipleMessages(t *testing.T) {
 
 func TestE2E_AllFields(t *testing.T) {
 	srv := serveEvents(t, func(w *sse.Writer) error {
-		if err := w.Retry(2 * time.Second); err != nil {
+		if err := w.WriteRetry(2 * time.Second); err != nil {
 			return err
 		}
 		return w.Write(sse.Message{
@@ -158,7 +158,7 @@ func TestE2E_MultiLineData(t *testing.T) {
 
 func TestE2E_HeartbeatComment(t *testing.T) {
 	srv := serveEvents(t, func(w *sse.Writer) error {
-		if err := w.Comment("heartbeat"); err != nil {
+		if err := w.WriteComment("heartbeat"); err != nil {
 			return err
 		}
 		return w.Write(sse.Message{Data: []byte("after heartbeat")})
@@ -209,7 +209,7 @@ func TestE2E_EarlyClientStop(t *testing.T) {
 			next := make(chan struct{}, 1)
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				if req.ProtoMajor != protocol.major {
-					t.Errorf("negotiated %s", req.Proto)
+					t.Errorf("negotiated %s, want HTTP/%d", req.Proto, protocol.major)
 				}
 				w := sse.NewHTTPWriter(rw)
 				for range events {
@@ -238,7 +238,7 @@ func TestE2E_EarlyClientStop(t *testing.T) {
 			count := 0
 			for msg, err := range r.Messages() {
 				if err != nil || string(msg.Data) != "tick" {
-					t.Fatalf("event %d = %q, %v", count, msg.Data, err)
+					t.Fatalf("event %d = %q, %v, want %q", count, msg.Data, err, "tick")
 				}
 				count++
 				if count == events {

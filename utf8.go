@@ -2,9 +2,10 @@ package sse
 
 import "unicode/utf8"
 
-// The Encoding Standard replaces a malformed prefix with one U+FFFD. DecodeRune
-// reports one byte on error, while FullRune distinguishes an incomplete, valid
-// prefix from the byte that must be processed again.
+// decodeUTF8 replaces each malformed prefix with one U+FFFD, as the Encoding
+// Standard requires. DecodeRune reports one byte on error, while FullRune
+// distinguishes an incomplete, valid prefix from the byte that must be
+// processed again.
 func decodeUTF8(p []byte) []byte {
 	if utf8.Valid(p) {
 		return p

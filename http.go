@@ -15,13 +15,11 @@ const (
 )
 
 // NewHTTPReader accepts a 200 OK response with the text/event-stream media
-// type. The caller owns resp.Body and closes it even if validation fails.
+// type. The caller owns resp.Body and closes it even if validation fails. It
+// panics if resp or resp.Body is nil.
 func NewHTTPReader(resp *http.Response) (*Reader, error) {
-	if resp == nil {
-		return nil, errors.New("sse: http.Response cannot be nil")
-	}
-	if resp.Body == nil {
-		return nil, errors.New("sse: http.Response.Body cannot be nil")
+	if resp == nil || resp.Body == nil {
+		panic("sse: http.Response and its Body cannot be nil")
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("sse: HTTP status must be 200 OK, got %d", resp.StatusCode)

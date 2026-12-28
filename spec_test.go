@@ -10,31 +10,30 @@ import (
 func TestSpec_FieldNameCaseSensitive(t *testing.T) {
 	r := NewReader(strings.NewReader("DATA: x\nEvent: y\nID: 1\nRETRY: 1000\ndata: probe\n\n"))
 	msgs, err := collectMessages(r)
-	if err != nil || len(msgs) != 1 {
-		t.Fatalf("got %v, %v", msgs, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	msg := msgs[0]
-	if msg.ID != "" || msg.Event != "message" || string(msg.Data) != "probe" {
-		t.Errorf("case-mismatched field changed event to %+v", msg)
+	if got, want := describe(msgs), describe([]ReceivedMessage{{Event: "message", Data: []byte("probe")}}); got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 	if d, ok := r.Retry(); ok {
-		t.Errorf("case-mismatched retry set delay to %v", d)
+		t.Errorf("Retry() = (%v, true), want (_, false)", d)
 	}
 }
 
 func TestSpec_UnknownFieldIgnored(t *testing.T) {
 	msgs := requireMessages(t, "foo: bar\nbaz: qux\ndata: hello\n\n", 1)
-	if string(msgs[0].Data) != "hello" {
-		t.Errorf("got %v, want one message with data=hello", msgs)
+	if got := string(msgs[0].Data); got != "hello" {
+		t.Errorf("data = %q, want %q", got, "hello")
 	}
 }
 
 func TestSpec_SingleLeadingSpace(t *testing.T) {
 	cases := []struct{ name, in, want string }{
-		{"no space", "data:test\n\n", "test"},
-		{"one space", "data: test\n\n", "test"},
-		{"two spaces — one preserved", "data:  test\n\n", " test"},
-		{"three spaces — two preserved", "data:   test\n\n", "  test"},
+		{"no_space", "data:test\n\n", "test"},
+		{"one_space", "data: test\n\n", "test"},
+		{"two_spaces", "data:  test\n\n", " test"},
+		{"three_spaces", "data:   test\n\n", "  test"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,21 +94,21 @@ func TestSpec_NULLIDPreservesPreviousValue(t *testing.T) {
 func TestSpec_LaterIDWins(t *testing.T) {
 	msgs := requireMessages(t, "id: first\nid: second\ndata: x\n\n", 1)
 	if msgs[0].ID != "second" {
-		t.Errorf("got %v, want one message with ID=second", msgs)
+		t.Errorf("ID = %q, want %q", msgs[0].ID, "second")
 	}
 }
 
 func TestSpec_RetryRequiresOnlyDigits(t *testing.T) {
 	cases := []struct{ name, line string }{
-		{"empty value", "retry: \n"},
-		{"empty value no space", "retry:\n"},
+		{"empty_value", "retry: \n"},
+		{"empty_value_no_space", "retry:\n"},
 		{"negative", "retry: -100\n"},
-		{"plus sign", "retry: +100\n"},
-		{"trailing letter", "retry: 100ms\n"},
-		{"leading letter", "retry: a100\n"},
+		{"plus_sign", "retry: +100\n"},
+		{"trailing_letter", "retry: 100ms\n"},
+		{"leading_letter", "retry: a100\n"},
 		{"fractional", "retry: 1.5\n"},
 		{"hex", "retry: 0xff\n"},
-		{"overflow then non-digit suffix", "retry: 999999999999999999999999x\n"},
+		{"overflow_with_letter_suffix", "retry: 999999999999999999999999x\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,7 +190,7 @@ func TestSpec_RetryAtEOF(t *testing.T) {
 	} {
 		r := NewReader(strings.NewReader(tc.input))
 		if msgs, err := collectMessages(r); err != nil || len(msgs) != 0 {
-			t.Fatalf("%q yielded %v, %v", tc.input, msgs, err)
+			t.Fatalf("%q yielded %s, %v, want no messages", tc.input, describe(msgs), err)
 		}
 		if d, ok := r.Retry(); d != tc.want || ok != tc.set {
 			t.Errorf("%q: Retry() = (%v, %t), want (%v, %t)", tc.input, d, ok, tc.want, tc.set)
@@ -208,7 +207,7 @@ func TestSpec_EventTypeClearedBetweenEvents(t *testing.T) {
 		t.Errorf("msgs[1].Event = %q, want %q (event type must reset between events)", msgs[1].Event, defaultEvent)
 	}
 	if msgs[2].Event != defaultEvent {
-		t.Errorf("control-only block changed next type to %q", msgs[2].Event)
+		t.Errorf("msgs[2].Event = %q, want %q (a block without data must not leave its type)", msgs[2].Event, defaultEvent)
 	}
 }
 
@@ -222,14 +221,14 @@ func TestSpec_EventTypeOverwrittenWithinEvent(t *testing.T) {
 func TestSpec_EmptyEventFieldRestoresDefault(t *testing.T) {
 	msgs := requireMessages(t, "event: custom\nevent:\ndata: x\n\n", 1)
 	if msgs[0].Event != defaultEvent {
-		t.Errorf("got %v, want one default message event", msgs)
+		t.Errorf("Event = %q, want %q", msgs[0].Event, defaultEvent)
 	}
 }
 
 func TestSpec_FieldOrderDoesNotAffectDispatch(t *testing.T) {
 	msgs := requireMessages(t, "data: x\nevent: custom\nid: 7\n\n", 1)
 	if got := msgs[0]; got.ID != "7" || got.Event != "custom" || string(got.Data) != "x" {
-		t.Errorf("message = %+v, want ID=7 Event=custom Data=x", got)
+		t.Errorf("got %s, want ID 7, event custom, data x", describe(msgs))
 	}
 }
 
@@ -257,7 +256,7 @@ func TestSpec_DoubleBOMStripsOnlyOne(t *testing.T) {
 	in := "\uFEFF\uFEFFdata: first\n\ndata: second\n\ndata: trailing"
 	msgs := requireMessages(t, in, 1)
 	if string(msgs[0].Data) != "second" {
-		t.Errorf("got %v, want only the second event", msgs)
+		t.Errorf("got %s, want only the second event", describe(msgs))
 	}
 }
 
@@ -289,7 +288,7 @@ func TestSpec_WPTFieldParsing(t *testing.T) {
 func TestSpec_MalformedUTF8UsesReplacementDecoder(t *testing.T) {
 	msgs := requireMessages(t, "data: \xe1\x80A\n\n", 1)
 	if string(msgs[0].Data) != "�A" {
-		t.Errorf("got %v, want one message with data=%q", msgs, "�A")
+		t.Errorf("data = %q, want %q", msgs[0].Data, "�A")
 	}
 }
 
@@ -386,18 +385,18 @@ func TestSpec_WriterRejectsCRLFInIDAndEvent(t *testing.T) {
 		name string
 		msg  Message
 	}{
-		{"id with LF", Message{ID: eventID("1\n2"), Data: []byte("x")}},
-		{"id with CR", Message{ID: eventID("1\r2"), Data: []byte("x")}},
-		{"id with CRLF", Message{ID: eventID("1\r\n2"), Data: []byte("x")}},
-		{"event with LF", Message{Event: "ev\nent", Data: []byte("x")}},
-		{"event with CR", Message{Event: "ev\rent", Data: []byte("x")}},
-		{"event with CRLF", Message{Event: "ev\r\nent", Data: []byte("x")}},
+		{"id_LF", Message{ID: eventID("1\n2"), Data: []byte("x")}},
+		{"id_CR", Message{ID: eventID("1\r2"), Data: []byte("x")}},
+		{"id_CRLF", Message{ID: eventID("1\r\n2"), Data: []byte("x")}},
+		{"event_LF", Message{Event: "ev\nent", Data: []byte("x")}},
+		{"event_CR", Message{Event: "ev\rent", Data: []byte("x")}},
+		{"event_CRLF", Message{Event: "ev\r\nent", Data: []byte("x")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := NewWriter(&strings.Builder{})
 			if err := w.Write(tc.msg); err == nil {
-				t.Errorf("expected error for %s, got nil", tc.name)
+				t.Error("Write() succeeded, want error")
 			}
 		})
 	}
@@ -406,13 +405,13 @@ func TestSpec_WriterRejectsCRLFInIDAndEvent(t *testing.T) {
 func TestSpec_WriterCommentSyntax(t *testing.T) {
 	cases := []struct{ name, comment, want string }{
 		{"empty", "", ":\n"},
-		{"non-empty", "ping", ": ping\n"},
-		{"multi-line split", "a\nb", ": a\n: b\n"},
+		{"text", "ping", ": ping\n"},
+		{"multiline", "a\nb", ": a\n: b\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := renderComment(t, tc.comment); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+				t.Errorf("WriteComment(%q) sent %q, want %q", tc.comment, got, tc.want)
 			}
 		})
 	}
@@ -421,20 +420,20 @@ func TestSpec_WriterCommentSyntax(t *testing.T) {
 func TestSpec_WriterRejectsNULLInID(t *testing.T) {
 	w := NewWriter(&strings.Builder{})
 	if err := w.Write(Message{ID: eventID("bad\x00id"), Data: []byte("hello")}); err == nil {
-		t.Error("expected error for NULL-containing id, got nil")
+		t.Error("Write() with NUL in the ID succeeded, want error")
 	}
 }
 
 func TestSpec_WriterDataMultilineRoundTrip(t *testing.T) {
 	cases := []struct{ name, data string }{
-		{"LF only", "a\nb\nc"},
-		{"CRLF only", "a\r\nb\r\nc"},
-		{"CR only", "a\rb\rc"},
+		{"LF", "a\nb\nc"},
+		{"CRLF", "a\r\nb\r\nc"},
+		{"CR", "a\rb\rc"},
 		{"mixed", "a\nb\r\nc\rd"},
-		{"trailing LF", "a\nb\n"},
-		{"trailing CRLF", "a\r\nb\r\n"},
-		{"trailing CR", "a\rb\r"},
-		{"empty interior line", "a\n\nb"},
+		{"trailing_LF", "a\nb\n"},
+		{"trailing_CRLF", "a\r\nb\r\n"},
+		{"trailing_CR", "a\rb\r"},
+		{"empty_interior_line", "a\n\nb"},
 	}
 
 	normalise := func(s string) string {
@@ -458,15 +457,15 @@ func TestSpec_WriterDataMultilineRoundTrip(t *testing.T) {
 func TestSpec_WriterFrameTerminatedByBlankLine(t *testing.T) {
 	got := writeMessage(t, Message{Data: []byte("x")})
 	if !strings.HasSuffix(got, "\n\n") {
-		t.Errorf("frame must end with blank line: %q", got)
+		t.Errorf("Write() sent %q, want a frame ending in a blank line", got)
 	}
 }
 
 func TestSpec_TrailingDataNoBlankLineDiscarded(t *testing.T) {
 	cases := []struct{ name, in string }{
-		{"data only", "data: hello"},
-		{"data with LF but no blank line", "data: hello\n"},
-		{"id+event+data without blank line", "id: 1\nevent: x\ndata: y"},
+		{"data", "data: hello"},
+		{"data_with_LF", "data: hello\n"},
+		{"all_fields", "id: 1\nevent: x\ndata: y"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -481,9 +480,9 @@ func TestSpec_LastEventIDPersistsAfterIncompleteEvent(t *testing.T) {
 	r := NewReader(strings.NewReader(in))
 	msgs, err := collectMessages(r)
 	if err != nil || len(msgs) != 1 {
-		t.Fatalf("got %v, %v", msgs, err)
+		t.Fatalf("got %s, %v, want 1 message", describe(msgs), err)
 	}
 	if msgs[0].ID != "1" || r.LastEventID() != "1" {
-		t.Errorf("dispatched ID = %q, final ID = %q", msgs[0].ID, r.LastEventID())
+		t.Errorf("dispatched ID %q, last ID %q, want %q for both", msgs[0].ID, r.LastEventID(), "1")
 	}
 }

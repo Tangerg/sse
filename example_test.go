@@ -58,12 +58,12 @@ func ExampleWriter_multiline() {
 	// Output: "data: first\ndata: second\n\n"
 }
 
-// ExampleWriter_Comment writes a comment line. Receivers ignore comments; a
+// ExampleWriter_WriteComment writes a comment line. Receivers ignore comments; a
 // periodic comment keeps idle proxies from closing the connection.
-func ExampleWriter_Comment() {
+func ExampleWriter_WriteComment() {
 	var buf bytes.Buffer
 	w := sse.NewWriter(&buf)
-	if err := w.Comment("keep-alive"); err != nil {
+	if err := w.WriteComment("keep-alive"); err != nil {
 		fmt.Println("error:", err)
 		return
 	}
@@ -71,12 +71,12 @@ func ExampleWriter_Comment() {
 	// Output: ": keep-alive\n"
 }
 
-// ExampleWriter_Retry writes a standalone control frame that sets the client's
+// ExampleWriter_WriteRetry writes a standalone control frame that sets the client's
 // reconnection time without dispatching an event.
-func ExampleWriter_Retry() {
+func ExampleWriter_WriteRetry() {
 	var buf bytes.Buffer
 	w := sse.NewWriter(&buf)
-	if err := w.Retry(3 * time.Second); err != nil {
+	if err := w.WriteRetry(3 * time.Second); err != nil {
 		fmt.Println("error:", err)
 		return
 	}
